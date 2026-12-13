@@ -8,7 +8,8 @@ what gets saved.
 
 ## Requirements
 
-- Xcode 16 or later
+- Xcode 26 or later to upload to TestFlight or the App Store, which have
+  refused builds made with older SDKs since April 2026
 - iOS 17 or later, on a real device (the simulator has no camera)
 
 ## Running it
