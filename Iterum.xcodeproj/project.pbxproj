@@ -312,9 +312,11 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 6DD9DB2M63;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Config/Iterum-Info.plist;
+				INFOPLIST_FILE = "Config/Iterum-Info.plist";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Iterum needs the camera to compose and take photographs.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Iterum records where a photograph was taken, so the develop screen can say where you were.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Iterum never records sound. StreetPad plays its quiet tones through the earpiece, which iOS only reaches from an audio session that could record.";
@@ -345,9 +347,11 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 6DD9DB2M63;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Config/Iterum-Info.plist;
+				INFOPLIST_FILE = "Config/Iterum-Info.plist";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Iterum needs the camera to compose and take photographs.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Iterum records where a photograph was taken, so the develop screen can say where you were.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Iterum never records sound. StreetPad plays its quiet tones through the earpiece, which iOS only reaches from an audio session that could record.";
@@ -376,8 +380,9 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 6DD9DB2M63;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Config/IterumWidgets-Info.plist;
+				INFOPLIST_FILE = "Config/IterumWidgets-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Iterum;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -400,8 +405,9 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 6DD9DB2M63;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Config/IterumWidgets-Info.plist;
+				INFOPLIST_FILE = "Config/IterumWidgets-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = Iterum;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = (
