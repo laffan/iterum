@@ -55,13 +55,6 @@ struct CameraView: View {
     /// How far the develop panel has been pulled up over the preview, in
     /// points. The square gives up exactly this much.
     @State private var panelLift: CGFloat = 0
-    /// The Phone app's keypad over the whole screen, taking photographs from
-    /// behind it — see `StreetPad`.
-    @State private var isShowingStreetPad = false
-    /// The run of frames StreetPad's call button starts. Held here rather than
-    /// in the keypad so the app leaving can end it whether or not the keypad
-    /// is up.
-    @StateObject private var streetPad = StreetPadSession()
 
     private var store: ShotStore { camera.store }
 
@@ -140,17 +133,8 @@ struct CameraView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(Color.black.ignoresSafeArea())
         }
-        // Over everything, sheets aside. The status bar and the home
-        // indicator come back with it: the Phone app has both, and a keypad
-        // without them would look like something pretending to be one.
-        .overlay {
-            if isShowingStreetPad {
-                StreetPad(session: streetPad, camera: camera, onClose: closeStreetPad)
-                    .transition(.opacity)
-            }
-        }
-        .statusBarHidden(!isShowingStreetPad)
-        .persistentSystemOverlays(isShowingStreetPad ? .automatic : .hidden)
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
         .preferredColorScheme(.dark)
         // Either volume button, on the same shutter the finger has. It lies
         // behind the whole screen and refuses every touch, so where it is put
@@ -191,10 +175,6 @@ struct CameraView: View {
         // session stops, which is what clears the renderer.
         .onReceive(CameraView.didEnterBackground) { _ in
             camera.commitBackgroundSnapshot()
-            // A run can't go on without the camera this is about to stop. The
-            // keypad stays up, so coming back is coming back to it, with the
-            // number still on it.
-            streetPad.stop()
             camera.stop()
         }
         .onReceive(CameraView.didBecomeActive) { _ in
@@ -287,12 +267,6 @@ struct CameraView: View {
                 exposureRows
             }
             .background(Color.black)
-            // Laid over the rows rather than into one of them, so it can
-            // cover the corner under the frame without moving anything
-            // that is drawn there.
-            .overlay(alignment: .topTrailing) {
-                streetPadTrigger
-            }
             .zIndex(1)
 
             // Everything that belongs to taking a photograph rather than
@@ -934,43 +908,6 @@ struct CameraView: View {
         withAnimation(.easeInOut(duration: 0.22)) { isShowingStrip.toggle() }
     }
 
-    // MARK: - StreetPad
-
-    /// The way into StreetPad: three taps on the empty corner just under the
-    /// frame's lower right, where nothing is drawn while the camera is live.
-    ///
-    /// Only over the live camera. A saved frame puts JPEG in that corner, the
-    /// develop panel puts it there for a negative, and neither is where a
-    /// photograph is about to be taken from.
-    ///
-    /// It reaches down into the room the exposure rows hold open, while
-    /// neither row is in it, so the target is a corner rather than a strip;
-    /// with a row open it keeps to the line under the frame and leaves the
-    /// row's stops alone.
-    @ViewBuilder
-    private var streetPadTrigger: some View {
-        if !isDeveloping, viewing == nil {
-            let rowsOpen = isShowingShutterRow || isShowingISORow
-            Color.clear
-                .frame(width: 120, height: rowsOpen ? 26 : 26 + ValueRowMetrics.height * 2)
-                .contentShape(Rectangle())
-                .onTapGesture(count: 3, perform: openStreetPad)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private func openStreetPad() {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        withAnimation(.easeOut(duration: 0.2)) { isShowingStreetPad = true }
-    }
-
-    /// Search, at the keypad's lower right. A run that is still going ends
-    /// with it: the keypad is what it was running behind.
-    private func closeStreetPad() {
-        streetPad.stop()
-        withAnimation(.easeOut(duration: 0.2)) { isShowingStreetPad = false }
-    }
-
     /// What the develop panel says about the frame under the sliders. The live
     /// camera has nothing to say there — it isn't a photograph yet, and its
     /// exposure is on the rows above.
@@ -1209,11 +1146,6 @@ struct CameraView: View {
     /// half is the sum of the flags that raise one — a list that has to grow
     /// when a screen does, which is the price of the buttons never being deaf
     /// and never being greedy.
-    ///
-    /// StreetPad is not on the list. It is a screen over the camera, but it is
-    /// one to shoot from rather than one to read: the keypad is a disguise,
-    /// and a press on the side of a phone somebody is apparently about to call
-    /// from is the least conspicuous shutter there is.
     private var isHardwareShutterArmed: Bool {
         viewing == nil
             && !isLoupe
@@ -1240,14 +1172,6 @@ struct CameraView: View {
     /// above, and this catches a press that crossed with the change.
     private func hardwareShutter() {
         guard isHardwareShutterArmed else { return }
-
-        // Behind the keypad a press is a frame whenever it comes — before a
-        // run, during its lead-in, between its frames — and is answered with
-        // StreetPad's thud in the earpiece rather than with nothing.
-        if isShowingStreetPad {
-            streetPad.takeNow(camera: camera)
-            return
-        }
 
         if isDeveloping {
             primaryAction(titled: false)
@@ -1439,9 +1363,7 @@ struct CameraView: View {
             isLoupe = false
             isShowingShutterRow = false
             isShowingISORow = false
-            isShowingStreetPad = false
         }
-        streetPad.stop()
 
         isShowingFavorites = false
         isShowingSnapshots = false

@@ -1245,7 +1245,7 @@ final class CameraModel: NSObject, ObservableObject {
     /// `titled` only decides whether the naming sheet follows, and `origin`
     /// only marks where the shot came from for the strip.
     ///
-    /// The shutter's frames — the ring, the volume buttons, StreetPad — go
+    /// The shutter's frames — the ring and the volume buttons — go
     /// through the buffer, and the shutter is free again as soon as the frame
     /// is off the sensor. The develop panel's captures don't: they are made
     /// start to finish while you wait, as they always were, and wait for the
@@ -1312,10 +1312,9 @@ final class CameraModel: NSObject, ObservableObject {
     /// Either way, without the shutter sound wherever iOS allows it. The
     /// shutter already knocks and the frame already blinks, which is two ways
     /// of saying a photograph was taken to the one person who needs telling;
-    /// the sound says it to everybody else, and StreetPad exists so that
-    /// nobody else is told. In the places where the law requires the sound,
-    /// `isShutterSoundSuppressionSupported` is false and it plays as before —
-    /// asking regardless would throw.
+    /// the sound only says it to everybody else. In the places where the law
+    /// requires the sound, `isShutterSoundSuppressionSupported` is false and it
+    /// plays as before — asking regardless would throw.
     private func makeSettings() -> AVCapturePhotoSettings {
         let settings: AVCapturePhotoSettings
         if let rawPixelFormat {
