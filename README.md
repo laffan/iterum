@@ -1,4 +1,4 @@
-# Snap
+# Iterum
 
 A minimalist iOS camera. Black screen, square frame, one button.
 
@@ -13,10 +13,10 @@ what gets saved.
 
 ## Running it
 
-Open `Snap.xcodeproj`, set your own team under **Signing & Capabilities**,
+Open `Iterum.xcodeproj`, set your own team under **Signing & Capabilities**,
 and run.
 
-The bundle identifier is `com.laffan.snapsquarecamera`. Apple requires it to
+The bundle identifier is `io.natelaffan.iterumcamera`. Apple requires it to
 be globally unique, so if it ever collides with something already registered,
 change `PRODUCT_BUNDLE_IDENTIFIER` in both the Debug and Release
 configurations. Anything under a reverse-DNS prefix you control works;
@@ -150,7 +150,7 @@ was turned the same way the snapshots are.)
 
 ## RAW
 
-With **Capture RAW** on, Snap asks the sensor for Bayer RAW and develops it
+With **Capture RAW** on, Iterum asks the sensor for Bayer RAW and develops it
 itself through `CIRAWFilter`, with Apple's cosmetic processing switched off —
 luminance and colour noise reduction, sharpening, detail enhancement, contrast,
 moiré reduction, local tone mapping and gamut mapping all set to zero. The look
@@ -191,7 +191,7 @@ dehaze, texture, grain, the vignette and the perspective corrections.
 **Share RAW sends the DNG and its sidecar together.** Apart they mean nothing;
 Adobe finds the sidecar by matching base names in the same folder.
 
-Snap still tries to write the square into the DNG itself first, by narrowing
+Iterum still tries to write the square into the DNG itself first, by narrowing
 its `DefaultCropOrigin`/`DefaultCropSize` — that holds in every converter, not
 just Adobe's, and no pixel moves. Whether iOS will author a DNG container is
 not something to assume, so the write is attempted and the *outcome* reported
@@ -571,7 +571,7 @@ load after new knobs are added.
 
 Every capture is written twice: to the camera roll, and to the app's own store
 in `Documents/Snaps` as a matched `<uuid>.jpg` and `<uuid>.json`. The strip
-along the bottom edge reads the store, which is why it shows only frames Snap
+along the bottom edge reads the store, which is why it shows only frames Iterum
 took. It holds 20 at a time with **Load More** for the rest. A frame the
 shutter has taken and not yet developed holds its place there as a square with
 a ring in it — see [The shutter waits for the sensor, not the
@@ -728,7 +728,7 @@ like without spending a generation of quality, and everything already in the
 file — the look in the user comment, the exposure, the coordinate — comes back
 with it. Clearing a caption removes the tags rather than writing an empty
 string. The camera roll's copy was written at the moment of capture and doesn't
-get it; the file in Snap's own store does, and that is the one **Share JPEG**
+get it; the file in Iterum's own store does, and that is the one **Share JPEG**
 sends.
 
 Typing hands the bottom of the screen to the keyboard, so the square gives up
@@ -1020,7 +1020,7 @@ directory and then keeps every kept frame's files in it. The JPEG always; the
 negative and its Camera Raw sidecar as well when the capture was RAW, since
 apart the two of them mean nothing.
 
-Snap does not sync anything. It writes into a folder somebody chose in the
+Iterum does not sync anything. It writes into a folder somebody chose in the
 system picker — iCloud Drive, Dropbox, Google Drive, anything with a file
 provider behind it — and whatever owns that folder does the carrying. That is
 the whole arrangement, and it is the reason there is no account to sign in to,
@@ -1034,7 +1034,7 @@ in the user's folder, and an app that took them back out because a setting
 changed would not be a backup — the same reason letting a frame go doesn't
 reach in and remove its copy either.
 
-Files are renamed on the way across: `Snap-2026-03-14-172309-9F3C1A0B.jpg`. The
+Files are renamed on the way across: `Iterum-2026-03-14-172309-9F3C1A0B.jpg`. The
 store names its own files by UUID, which is the right name for a file nobody
 opens and the wrong one for a folder somebody does — this reads as a date and
 sorts as one, with the head of the UUID after it so two frames taken in the
@@ -1116,7 +1116,7 @@ wherever you were standing when the phone went in your pocket. Every camera app
 does this. None of them keeps it: the frame is thrown away the moment the
 session restarts.
 
-Snap keeps it. The starburst at the right of the action bar opens them as a
+Iterum keeps it. The starburst at the right of the action bar opens them as a
 grid — a wall of squares, which is the right way to look at frames nobody
 composed and nobody wrote anything about. Tap one to see it whole, with when and
 where it was left behind under it; long-press for **Share JPEG** or **Delete**.
@@ -1134,7 +1134,7 @@ shouldn't turn up in a year's worth of ones that were. They carry their look in
 EXIF like everything else the app writes, since they were graded on the way to
 the screen — and the moment and the coordinate go in with it. AVFoundation
 stamps a real capture with the time it was taken but hands over nothing at all
-for a frame taken off the preview, so Snap writes both itself. A snapshot is a
+for a frame taken off the preview, so Iterum writes both itself. A snapshot is a
 photograph of somewhere at some time like any other, and that belongs in the
 file rather than in a list the app keeps beside it.
 
@@ -1264,7 +1264,7 @@ function of colour, which is what keeps the preview and the capture identical.
 The maths is the temperature axis of a white balance and nothing more: red one
 way, blue the other, green untouched, ±25% at full deflection, with the gains
 divided through by what they do to white so the frame changes colour without
-changing brightness. Green is the tint axis, and Snap has no tint slider — one
+changing brightness. Green is the tint axis, and Iterum has no tint slider — one
 axis is what fixes a room.
 
 The negative is the one place it can't fully follow. Camera Raw keeps a raw
@@ -1391,7 +1391,7 @@ high-ISO frame will be grainier than the preview promises. And the still is
 one exposure where the preview is a stream, so a slow shutter's blur only
 partly shows.
 
-Rather than guess at those, Snap does what a camera does and meters. The EV
+Rather than guess at those, Iterum does what a camera does and meters. The EV
 readout under the frame is `exposureTargetOffset`: how far the chosen settings
 sit from what the meter wants, in stops, negative for under. It is up whenever
 the camera is what the screen is showing, auto included — it used to appear only
@@ -1695,7 +1695,7 @@ already on the rows above the panel.
 
 **iOS never writes a coordinate into a capture.** `AVCapturePhoto.metadata`
 carries exposure, lens and timestamp and nothing about where the phone is, so
-Snap asks CoreLocation itself and writes the GPS block on the way to JPEG —
+Iterum asks CoreLocation itself and writes the GPS block on the way to JPEG —
 which means the coordinate travels with the file to the camera roll and through
 the share sheet, not just to this readout. The fix is asked for while in use
 only, to a hundred metres, and one older than five minutes is dropped rather
@@ -1766,7 +1766,7 @@ look, so the stated intent wins. See the comment in `PositiveFilmProfile.swift`.
 
 ## No shutter sound
 
-Snap takes photographs silently, everywhere iOS lets it — which, since iOS 18,
+Iterum takes photographs silently, everywhere iOS lets it — which, since iOS 18,
 is everywhere except the places whose law requires the sound. The shutter
 already knocks and the frame already blinks, which is two ways of telling the
 one person who needs telling; the sound tells everybody else, and a camera
@@ -1847,16 +1847,16 @@ rather than a second, plainer shutter that ignored the screen it was on.
 
 ## Lock screen
 
-`SnapWidgets` is a widget extension carrying two ways onto the lock screen,
+`IterumWidgets` is a widget extension carrying two ways onto the lock screen,
 because iOS grew a second one:
 
 - **A circular accessory widget** that sits under the clock. Long-press the
   lock screen ▸ Customise ▸ Lock Screen, tap the row under the time, and add
-  Snap. Works from iOS 16.
+  Iterum. Works from iOS 16.
 - **A control**, from iOS 18, which can take the place of the camera or
   flashlight button in the bottom corners — the fastest route from a dark
   screen to a photograph. Long-press the lock screen ▸ Customise ▸ Lock
-  Screen, tap the button you want to replace, and pick Snap. It also appears
+  Screen, tap the button you want to replace, and pick Iterum. It also appears
   in Control Centre and can be bound to the Action Button.
 
 ### Both of them open the camera, not the app
@@ -1873,13 +1873,13 @@ something anybody is in the middle of: it is how they shoot. Opening the app any
 untouched: coming back to it is coming back to what you were doing.
 
 An app cannot tell a launch from a resume, so the two entries say which is
-happening by carrying a URL: `snapsquarecamera://capture`, the widget as its
+happening by carrying a URL: `iterumcamera://capture`, the widget as its
 `widgetURL` and the control as an `OpenURLIntent`. The control used to run an
 `AppIntent` with `openAppWhenRun` and no body, which launched the app and told
 it nothing — an intent performed out in the extension has no way to reach into
 the app and say where the tap came from, and without an app group there is
 nowhere to leave a note either. A URL is the one thing that crosses on its own.
-`LaunchRoute` in the app answers it; `SnapLaunch` in the extension writes it.
+`LaunchRoute` in the app answers it; `IterumLaunch` in the extension writes it.
 One string in two targets, changed together, since the extension cannot see the
 app's files.
 
@@ -1889,12 +1889,12 @@ the same signing team.
 
 Its `Info.plist` lives in `Config/`, not beside the sources. A
 `PBXFileSystemSynchronizedRootGroup` sweeps in *every* file under its folder,
-so a plist left in `SnapWidgets/` gets copied as a bundle resource as well as
+so a plist left in `IterumWidgets/` gets copied as a bundle resource as well as
 processed as the target's Info.plist — two build tasks writing the same output.
 Keeping it outside the synchronised folder is what stops that; the same applies
 to anything else added there that isn't source.
 
-The app has one there too, `Config/Snap-Info.plist`, holding the URL type and
+The app has one there too, `Config/Iterum-Info.plist`, holding the URL type and
 nothing else. Everything else in its Info.plist is generated from build
 settings, which can say a string but not an array of dictionaries; a file and
 the generated keys merge into one plist, which is the arrangement the widget's
@@ -1920,7 +1920,7 @@ strip; with one open it keeps to the line under the frame and leaves the row's
 stops alone.
 
 The status bar and the home indicator come back while it is up, because the
-Phone app has both. It is dark, like the rest of Snap — the app is dark-only,
+Phone app has both. It is dark, like the rest of Iterum — the app is dark-only,
 and the Phone app in dark mode is the Phone app.
 
 ### The number is the session
@@ -1983,7 +1983,7 @@ start, each frame, an end — for the phones that deliver them.
 The earpiece can only be reached from an audio session that is able to record,
 so for the length of a session the app's audio session is *play and record*.
 Nothing is recorded and no input is ever opened, but iOS may ask once for the
-microphone because of it, and the reason Snap gives says exactly that. Other
+microphone because of it, and the reason Iterum gives says exactly that. Other
 audio keeps playing alongside.
 
 **The number stays.** Running the same session again is one press, and it is
@@ -2043,7 +2043,7 @@ the shutter is still busy when it falls due. See also
 The keypad's measurements are the iOS keypad's, scaled from an iPhone at 393
 points across, and they live together in `PadMetrics` at the foot of
 `StreetPad.swift` so they can be held up against the real thing and nudged. Its
-discs, its tab bar and its search circle are Liquid Glass when Snap is built
+discs, its tab bar and its search circle are Liquid Glass when Iterum is built
 with the iOS 26 SDK and run on iOS 26, which is what the Phone app's keypad has
 worn since 26.1; built with an older SDK, or run on an older system, they are
 the dark grey discs and dark material every keypad before it had.
