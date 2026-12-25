@@ -3,7 +3,7 @@
 //  Iterum
 //
 //  Writes the look as Camera Raw settings, so a negative opens in Lightroom
-//  already cropped square and already graded.
+//  already cropped and already graded.
 //
 //  This is why the profile has been kept in Lightroom slider units since the
 //  beginning: `crs:` properties take those numbers directly. Contrast 28 is
@@ -167,8 +167,11 @@ enum CameraRawSidecar {
         attributes.append("crs:ToneCurveName2012=\"Custom\"")
 
         if let crop {
+            // A negative cropped in the file has nothing left to crop, but
+            // Straighten is a property of the crop and still has to be said.
+            let isCropped = crop != .whole || profile.hasGeometry
             attributes += [
-                "crs:HasCrop=\"True\"",
+                "crs:HasCrop=\"\(isCropped ? "True" : "False")\"",
                 "crs:CropTop=\"\(fraction(crop.top))\"",
                 "crs:CropLeft=\"\(fraction(crop.left))\"",
                 "crs:CropBottom=\"\(fraction(crop.bottom))\"",

@@ -46,8 +46,6 @@ struct CameraView: View {
     /// being reviewed, whether that is a saved one in the viewer or a negative
     /// under the sliders.
     @State private var isLoupe = false
-    /// Where focus is pinned, in the preview's own coordinates.
-    @State private var focusPoint: CGPoint? = nil
     @State private var pressLocation: CGPoint = .zero
     /// Set when a hold pinned focus, so the touch ending doesn't immediately
     /// read as the tap that releases it.
@@ -380,7 +378,10 @@ struct CameraView: View {
                     .onTapGesture(count: 2) { toggleFavorite(source) }
             } else {
                 livePreview
-                    .overlay { ThirdsGrid() }
+                    .overlay {
+                        ThirdsGrid()
+                            .frame(width: edge / CGFloat(camera.aspect.ratio), height: edge)
+                    }
                     .overlay { focusRing(edge: edge) }
                     // The two gestures are kept apart: a tap anywhere lets
                     // focus go, a second of holding pins it where the finger
@@ -395,8 +396,7 @@ struct CameraView: View {
                                 if didLockFocus {
                                     didLockFocus = false
                                 } else {
-                                    camera.releaseFocus()
-                                    withAnimation(.easeOut(duration: 0.15)) { focusPoint = nil }
+                                    withAnimation(.easeOut(duration: 0.15)) { camera.releaseFocus() }
                                 }
                             }
                             .simultaneously(with: LongPressGesture(minimumDuration: 1)
@@ -515,6 +515,7 @@ struct CameraView: View {
                            // watches the live look instead, which this screen
                            // deliberately does not.
                            profile: shot.profile,
+                           aspect: shot.aspect,
                            isDeveloping: viewing == nil && camera.versionSource != nil)
     }
 
@@ -880,13 +881,22 @@ struct CameraView: View {
         .accessibilityLabel(label)
     }
 
+    /// The ring, where the camera says the pin is.
+    ///
+    /// The pin is in the centred square's coordinates, and how wide that square
+    /// is drawn depends on the frame: all of the viewer for a square, and the
+    /// width of the picture for a 4:5 standing in it. So the ring stays on what
+    /// it was put on when the shape changes, and when the panel shrinks the
+    /// viewer.
     @ViewBuilder
     private func focusRing(edge: CGFloat) -> some View {
-        if let focusPoint, camera.isFocusLocked {
+        if let pin = camera.focusPin, camera.isFocusLocked {
+            let across = edge / CGFloat(camera.aspect.ratio)
             Circle()
                 .strokeBorder(Color.iterumAccent, lineWidth: 1.5)
                 .frame(width: 20, height: 20)
-                .position(focusPoint)
+                .position(x: edge / 2 + (pin.x - 0.5) * across,
+                          y: edge / 2 + (pin.y - 0.5) * across)
                 .allowsHitTesting(false)
                 .transition(.opacity)
         }
@@ -894,11 +904,16 @@ struct CameraView: View {
 
     private func lockFocus(at location: CGPoint, edge: CGFloat) {
         guard edge > 0 else { return }
-        let normalized = CGPoint(x: min(max(location.x / edge, 0), 1),
-                                 y: min(max(location.y / edge, 0), 1))
+        let ratio = CGFloat(camera.aspect.ratio)
+        let across = edge / ratio
+        // From the middle, in widths of the picture, and no further than its
+        // own edges: a hold on the black beside a 4:5 is a hold on its side.
+        let x = min(max((location.x - edge / 2) / across, -0.5), 0.5)
+        let y = min(max((location.y - edge / 2) / across, -ratio / 2), ratio / 2)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        withAnimation(.easeOut(duration: 0.15)) { focusPoint = location }
-        camera.lockFocus(at: normalized)
+        withAnimation(.easeOut(duration: 0.15)) {
+            camera.lockFocus(at: CGPoint(x: 0.5 + x, y: 0.5 + y))
+        }
     }
 
     /// The one bar of buttons, in the one place it lives. What it can do grows
@@ -1059,8 +1074,8 @@ struct CameraView: View {
     /// shutter's at the right.
     ///
     /// Each group is lined up with the round button below it — the house's
-    /// left edge on the black-and-white disc's, the double-exposure squares'
-    /// right edge on PS's — so the two rows read as one arrangement rather than
+    /// left edge on the black-and-white disc's, the 4:5 frame's right edge on
+    /// JPG's — so the two rows read as one arrangement rather than
     /// as a row of switches floating over another of buttons. Laid out as one
     /// span between those two edges, centred under the shutter, with the groups
     /// at its two ends: each glyph's target reaches half a gap past it, so the
@@ -1073,9 +1088,7 @@ struct CameraView: View {
         return HStack(spacing: 0) {
             SubProfileToggles(look: camera.look)
             Spacer(minLength: 0)
-            if camera.isLongExposureAvailable {
-                ShutterModeToggles(camera: camera)
-            }
+            ShutterModeToggles(camera: camera)
         }
         .frame(width: reach * 2, height: 26)
         .frame(maxWidth: .infinity)
@@ -1449,7 +1462,6 @@ struct CameraView: View {
         isLoadingLook = false
         isCaptioning = false
         showsRAW = false
-        focusPoint = nil
         share = nil
         camera.pendingTitle = nil
 
@@ -1460,8 +1472,9 @@ struct CameraView: View {
         camera.endDoubleExposure()
         camera.releaseFocus()
         camera.selectDefaultLens()
-        // Black and white stays: it is a standing choice that survives a
-        // relaunch, and the lock screen's way in is only a hurried one.
+        // Black and white stays, and so does the frame's shape: they are
+        // standing choices that survive a relaunch, and the lock screen's way
+        // in is only a hurried one.
         camera.look.reset(keepingMonochrome: true)
     }
 }
@@ -1732,12 +1745,16 @@ private struct SubProfileToggles: View {
     }
 }
 
-/// Long exposure and double exposure, at the right of the row above the
-/// shutter: an hourglass, and two squares one over the other. Each is lit in
-/// the accent while it is on, and the two are one or the other. The squares
-/// fill in while a first exposure waits, and tapping them then ends the double
-/// exposure with the first kept on its own. Neither can be changed while a
-/// frame is on the sensor.
+/// Long exposure, double exposure and the 4:5 frame, at the right of the row
+/// above the shutter: an hourglass, two squares one over the other, and an
+/// upright rectangle. Each is lit in the accent while it is on.
+///
+/// The first two are one or the other, and need Bayer RAW, so they are gone on
+/// a lens without it. The squares fill in while a first exposure waits, and
+/// tapping them then ends the double exposure with the first kept on its own.
+/// The rectangle goes with either and with neither, and holds still while a
+/// first exposure waits: both halves of a pair are one shape. None of them can
+/// be changed while a frame is on the sensor.
 ///
 /// The same glyph size, gap and targets as the sub-profiles beside them,
 /// since they share the row.
@@ -1747,26 +1764,38 @@ private struct ShutterModeToggles: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            toggle(symbols: ["hourglass"],
-                   showing: 0,
-                   label: "Long exposure",
-                   value: camera.isLongExposureOn ? "On" : "Off",
-                   isOn: camera.isLongExposureOn) {
-                camera.toggleLongExposure()
+            if camera.isLongExposureAvailable {
+                toggle(symbols: ["hourglass"],
+                       showing: 0,
+                       label: "Long exposure",
+                       value: camera.isLongExposureOn ? "On" : "Off",
+                       isOn: camera.isLongExposureOn) {
+                    camera.toggleLongExposure()
+                }
+
+                toggle(symbols: ["square.on.square", "square.filled.on.square"],
+                       showing: camera.isHoldingExposure ? 1 : 0,
+                       label: "Double exposure",
+                       value: camera.isHoldingExposure ? "First exposure taken"
+                           : camera.isDoubleExposureOn ? "On" : "Off",
+                       isOn: camera.isDoubleExposureOn) {
+                    camera.toggleDoubleExposure()
+                }
             }
 
-            toggle(symbols: ["square.on.square", "square.filled.on.square"],
-                   showing: camera.isHoldingExposure ? 1 : 0,
-                   label: "Double exposure",
-                   value: camera.isHoldingExposure ? "First exposure taken"
-                       : camera.isDoubleExposureOn ? "On" : "Off",
-                   isOn: camera.isDoubleExposureOn) {
-                camera.toggleDoubleExposure()
+            toggle(symbols: ["rectangle.portrait"],
+                   showing: 0,
+                   label: "4:5 frame",
+                   value: camera.aspect == .fourFive ? "On" : "Off",
+                   isOn: camera.aspect == .fourFive) {
+                camera.toggleAspect()
             }
+            .disabled(!camera.canChangeAspect)
         }
         .disabled(camera.isExposing)
         .animation(.easeOut(duration: 0.12), value: camera.isLongExposureOn)
         .animation(.easeOut(duration: 0.12), value: camera.isDoubleExposureOn)
+        .animation(.easeOut(duration: 0.12), value: camera.aspect)
     }
 
     /// One switch. Every glyph it can show is laid in at once and all but one
@@ -2096,7 +2125,10 @@ private struct ShotReel: View {
 
 /// A saved frame shown in the viewer area.
 ///
-/// Holding on it swaps to the negative — same square, no look — so the two can
+/// Whole, whatever shape it is: a square fills the viewer, and a 4:5 stands or
+/// lies in it with black beside it.
+///
+/// Holding on it swaps to the negative — same frame, no look — so the two can
 /// be compared without leaving the screen.
 private struct ShotView: View {
 
@@ -2125,7 +2157,7 @@ private struct ShotView: View {
             if let image = (showsRAW && isRAWReady ? raw : jpeg) ?? jpeg {
                 Image(uiImage: image)
                     .resizable()
-                    .aspectRatio(contentMode: .fill)
+                    .aspectRatio(contentMode: .fit)
             }
         }
         .contentShape(Rectangle())
@@ -2154,10 +2186,12 @@ private struct ShotView: View {
                   let rawURL = store.rawURL(for: shot) else { return }
             let pixels = edge * 3
             let profile = shot.profile
+            let aspect = shot.aspect
             let id = shot.id
             let developed = await Task.detached(priority: .utility) {
                 RAWDeveloper.previewImage(at: rawURL,
                                           profile: profile,
+                                          aspect: aspect,
                                           maxPixelSize: pixels,
                                           context: CIContext(options: [.cacheIntermediates: false]))
             }.value

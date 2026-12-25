@@ -119,7 +119,8 @@ final class ShotStore: ObservableObject {
              rawData: Data?,
              xmp: String?,
              origin: Shot.Origin,
-             profile: PositiveFilmProfile) throws -> Shot {
+             profile: PositiveFilmProfile,
+             aspect: FrameAspect) throws -> Shot {
         // Adobe looks for the sidecar under the negative's own base name.
         let shot = Shot(id: id,
                         createdAt: createdAt,
@@ -127,7 +128,8 @@ final class ShotStore: ObservableObject {
                         rawFileName: rawData == nil ? nil : "\(id.uuidString).dng",
                         xmpFileName: (rawData == nil || xmp == nil) ? nil : "\(id.uuidString).xmp",
                         origin: origin,
-                        profile: profile)
+                        profile: profile,
+                        aspect: aspect)
 
         try imageData.write(to: imageURL(for: shot))
         // Not `rawURL(for:)`/`xmpURL(for:)` — those check for existence, and

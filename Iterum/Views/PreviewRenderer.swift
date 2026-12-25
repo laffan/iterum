@@ -106,15 +106,24 @@ final class PreviewRenderer: NSObject, MTKViewDelegate {
         let target = view.drawableSize
         guard target.width > 0, target.height > 0 else { return }
 
-        // Aspect-fill. Both the frame and the view are square in practice, so
-        // this is normally an exact fit — it just keeps the layout honest if
-        // either side is ever rounded off by a fraction of a point.
-        let scale = max(target.width / image.extent.width,
-                        target.height / image.extent.height)
+        // Whole, in the middle of the square the view is. A square frame fills
+        // it — and is made to, so that a side rounded off by a fraction of a
+        // point doesn't leave a hairline — and a 4:5 stands in it with black
+        // down either side, or lies in it with black above and below.
+        let across = target.width / image.extent.width
+        let down = target.height / image.extent.height
+        let fills = abs(across - down) < 0.01 * max(across, down)
+        let scale = fills ? max(across, down) : min(across, down)
         var output = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         output = output.transformed(by: CGAffineTransform(
             translationX: (target.width - output.extent.width) / 2 - output.extent.origin.x,
             y: (target.height - output.extent.height) / 2 - output.extent.origin.y))
+        if !fills {
+            // Drawn rather than left: the drawable is one of a few taken in
+            // turn, and what an earlier frame left at the sides is still in it.
+            output = output.composited(over: CIImage(color: .black)
+                .cropped(to: CGRect(origin: .zero, size: target)))
+        }
 
         context.render(output,
                        to: drawable.texture,

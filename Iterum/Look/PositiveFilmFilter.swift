@@ -214,13 +214,17 @@ final class PositiveFilmFilter {
     /// Lightroom's post-crop vignette: the corners darkened or lightened by
     /// Amount, from a ring set by Midpoint, faded in over Feather.
     ///
-    /// Round, because the frame is square, and a vignette that follows a
-    /// square frame's own shape is the round one.
+    /// It follows the frame's own shape, which is Lightroom's at a Roundness of
+    /// zero: round in a square, and drawn out along with it in a 4:5, so all
+    /// four sides darken at the same distance from the edge as they would in a
+    /// square and the corners by as much.
     private func vignetted(_ image: CIImage, extent: CGRect) -> CIImage {
         let amount = min(max(profile.vignetteAmount, -100), 100) / 100
         guard amount != 0 else { return image }
 
-        let halfDiagonal = Float(hypot(extent.width, extent.height) / 2)
+        // Worked out as for a square on the short edge, then stretched.
+        let edge = min(extent.width, extent.height)
+        let halfDiagonal = Float(hypot(edge, edge) / 2)
         let midpoint = min(max(profile.vignetteMidpoint, 0), 100) / 100
         let feather = min(max(profile.vignetteFeather, 0), 100) / 100
 
@@ -229,17 +233,19 @@ final class PositiveFilmFilter {
         let outer = max(inner + 1, ring * (1 + 0.5 * feather) + halfDiagonal * 0.02)
 
         let gradient = CIFilter.radialGradient()
-        gradient.center = CGPoint(x: extent.midX, y: extent.midY)
+        gradient.center = .zero
         gradient.radius0 = inner
         gradient.radius1 = outer
+        let shape = CGAffineTransform(translationX: extent.midX, y: extent.midY)
+            .scaledBy(x: extent.width / edge, y: extent.height / edge)
 
         if amount < 0 {
             // Multiplied: white inside the ring changes nothing, the grey
             // beyond it takes the corners down.
-            let edge = CGFloat(1 + amount)
+            let corner = CGFloat(1 + amount)
             gradient.color0 = CIColor(red: 1, green: 1, blue: 1)
-            gradient.color1 = CIColor(red: edge, green: edge, blue: edge)
-            guard let mask = gradient.outputImage else { return image }
+            gradient.color1 = CIColor(red: corner, green: corner, blue: corner)
+            guard let mask = gradient.outputImage?.transformed(by: shape) else { return image }
 
             let multiply = CIFilter.multiplyCompositing()
             multiply.inputImage = mask
@@ -249,10 +255,10 @@ final class PositiveFilmFilter {
 
         // Screened: black inside the ring changes nothing, the grey beyond it
         // lifts the corners toward white.
-        let edge = CGFloat(amount)
+        let corner = CGFloat(amount)
         gradient.color0 = CIColor(red: 0, green: 0, blue: 0)
-        gradient.color1 = CIColor(red: edge, green: edge, blue: edge)
-        guard let mask = gradient.outputImage else { return image }
+        gradient.color1 = CIColor(red: corner, green: corner, blue: corner)
+        guard let mask = gradient.outputImage?.transformed(by: shape) else { return image }
 
         let screen = CIFilter.screenBlendMode()
         screen.inputImage = mask
@@ -323,22 +329,24 @@ final class PositiveFilmFilter {
     // MARK: - Geometry
 
     /// Straighten and the two perspective sliders, as one move of the frame's
-    /// four corners, scaled up just far enough that the square stays filled.
+    /// four corners, scaled up just far enough that the frame stays filled.
     ///
     /// Vertical widens the top edge and narrows the bottom — what pulls a
     /// building that leans back upright — and Horizontal does the same across.
     /// Then the whole is turned by Straighten, and the smallest scale found at
-    /// which the original square fits inside what came out. The frame loses
+    /// which the original frame fits inside what came out. The frame loses
     /// exactly what turning it costs and nothing more, and never shows an edge.
     private func transformed(_ image: CIImage) -> CIImage {
         let extent = image.extent
-        let corners = PositiveFilmFilter.geometryCorners(for: profile)
+        let halfEdge = min(extent.width, extent.height) / 2
+        let corners = PositiveFilmFilter.geometryCorners(
+            for: profile,
+            halfSize: SIMD2(Float(extent.width / 2 / halfEdge), Float(extent.height / 2 / halfEdge))
+        )
 
-        let halfWidth = extent.width / 2
-        let halfHeight = extent.height / 2
         func placed(_ point: SIMD2<Float>) -> CGPoint {
-            CGPoint(x: extent.midX + CGFloat(point.x) * halfWidth,
-                    y: extent.midY + CGFloat(point.y) * halfHeight)
+            CGPoint(x: extent.midX + CGFloat(point.x) * halfEdge,
+                    y: extent.midY + CGFloat(point.y) * halfEdge)
         }
 
         // A couple of pixels of the frame's own edge carried past it, so the
@@ -355,9 +363,14 @@ final class PositiveFilmFilter {
         return output.cropped(to: extent)
     }
 
-    /// Where the frame's corners go, in a square of side two centred on the
-    /// origin, y up: top-left, top-right, bottom-right, bottom-left.
-    static func geometryCorners(for profile: PositiveFilmProfile) -> [SIMD2<Float>] {
+    /// Where the frame's corners go, centred on the origin, y up: top-left,
+    /// top-right, bottom-right, bottom-left.
+    ///
+    /// `halfSize` is half the frame's width and height, in halves of its short
+    /// edge: 1 by 1 for a square, 1 by 1.25 for a 4:5. The same unit both ways,
+    /// because turning a frame in units that differ would shear it.
+    static func geometryCorners(for profile: PositiveFilmProfile,
+                                halfSize: SIMD2<Float>) -> [SIMD2<Float>] {
         let vertical = min(max(profile.perspectiveVertical, -100), 100) / 100 * 0.3
         let horizontal = min(max(profile.perspectiveHorizontal, -100), 100) / 100 * 0.3
         let angle = min(max(profile.straighten, -45), 45) * .pi / 180
@@ -367,19 +380,20 @@ final class PositiveFilmFilter {
             SIMD2(1 + vertical, 1 + horizontal),
             SIMD2(1 - vertical, -(1 + horizontal)),
             SIMD2(-(1 - vertical), -(1 - horizontal)),
-        ]
+        ].map { $0 * halfSize }
 
         let cosine = cos(angle)
         let sine = sin(angle)
         corners = corners.map { SIMD2($0.x * cosine - $0.y * sine, $0.x * sine + $0.y * cosine) }
 
-        // The smallest scale at which the square [−1, 1]² sits inside the
-        // quad. It is convex whatever the sliders say, so the square's four
+        // The smallest scale at which the frame as it was sits inside the
+        // quad. It is convex whatever the sliders say, so the frame's four
         // corners being inside is the whole test.
-        let square: [SIMD2<Float>] = [SIMD2(-1, 1), SIMD2(1, 1), SIMD2(1, -1), SIMD2(-1, -1)]
+        let signs: [SIMD2<Float>] = [SIMD2(-1, 1), SIMD2(1, 1), SIMD2(1, -1), SIMD2(-1, -1)]
+        let frame = signs.map { $0 * halfSize }
         func covers(_ scale: Float) -> Bool {
             let quad = corners.map { $0 * scale }
-            return square.allSatisfy { contains(quad, $0) }
+            return frame.allSatisfy { contains(quad, $0) }
         }
 
         var low: Float = 0.25

@@ -2,7 +2,8 @@
 
 A minimalist iOS camera. Black screen, square frame, one button.
 
-Every photo is 1:1, and every photo is graded through a single built-in film
+Every photo is 1:1, or [4:5](#the-45-frame) with a switch above the shutter,
+and every photo is graded through a single built-in film
 look before it reaches the camera roll — what you see in the viewfinder is
 what gets saved.
 
@@ -39,7 +40,8 @@ resolution.
 | `Look/LookModel.swift` | Holds the live profile and keeps a baked filter in step with it |
 | `Look/ColorMath.swift` | HSV conversion, tone curves, black point, vibrance |
 | `Camera/CameraModel.swift` | Capture session, shutter, save |
-| `Camera/CIImage+Square.swift` | The centred 1:1 crop shared by preview and capture |
+| `Camera/FrameAspect.swift` | The two shapes a frame can be, and how each sits in the sensor's |
+| `Camera/CIImage+Crop.swift` | The centred crop shared by preview and capture |
 | `Camera/PhotoEncoder.swift` | JPEG encoding, and the settings embedded in EXIF |
 | `Camera/RAWDeveloper.swift` | Demosaics RAW with Apple's processing switched off |
 | `Camera/CaptureBuffer.swift` | The frames taken faster than they can be developed |
@@ -48,6 +50,8 @@ resolution.
 | `Camera/DNGRaw.swift` | The sensor image inside a DNG, read back and replaced |
 | `Camera/LosslessJPEG.swift` | The lossless JPEG Apple writes a negative's tiles in |
 | `Camera/DoubleExposure.swift` | Two negatives on one frame, added the way film adds them |
+| `Camera/DNGCrop.swift` | The frame's shape, written into a DNG as its default crop |
+| `Camera/MonochromeNegative.swift` | A negative written in black and white, and the way back to its colour |
 | `Library/ShotStore.swift` | Every shot on disk |
 | `Library/SnapshotStore.swift` | The frames the app leaves behind when it goes away |
 | `Views/FilmStrip.swift` | The app's own roll along the bottom edge |
@@ -124,7 +128,9 @@ holds the last real reading through both.
 
 Nothing is reframed by this. The square is the *centred* square, and a centred
 square is the same square after a quarter turn — the frame is turned, not
-recomposed, and the edges of what you saw are the edges of what you get.
+recomposed, and the edges of what you saw are the edges of what you get. A 4:5
+is centred too, and runs along the sensor's long side whichever way the phone is
+held, so one taken with the phone on its side is the same picture as a 5:4.
 
 ### The negative turns by tag rather than by pixel
 
@@ -134,7 +140,7 @@ already — `RAWDeveloper` has always taken the file's own orientation and hande
 it to `CIRAWFilter` — which is why a negative shot sideways and re-developed
 months later comes out the same way up as the JPEG taken beside it.
 
-The square written into the DNG's `DefaultCropOrigin`/`DefaultCropSize` is in
+The crop written into the DNG's `DefaultCropOrigin`/`DefaultCropSize` is in
 sensor coordinates, which don't move when the tag changes. The crop that goes
 in the XMP instead is in Camera Raw's own terms — fractions of the frame *as
 displayed* — and swaps its axes on a quarter turn, which it already did.
@@ -165,13 +171,17 @@ look would have to survive being re-mosaiced, which throws away most of what it
 did. So the grade moves to the other end of the pipeline instead: the sensor
 data is developed here, graded here, and written out as JPEG.
 
+The one part of a grade that can be written into sensor data is taking the
+colour out of it, and that is done — see [A black-and-white
+negative](#a-black-and-white-negative).
+
 The DNG is kept in the app's store next to the JPEG, where the roll can share
 it.
 
 ### The negative opens cropped and graded
 
 A `.xmp` sidecar is written beside every DNG carrying Camera Raw settings, so
-the negative opens in Lightroom already square and already wearing the look.
+the negative opens in Lightroom already cropped and already wearing the look.
 
 This is the payoff for keeping the profile in Lightroom slider units from the
 start: `crs:` properties take those numbers directly. Contrast 28 becomes
@@ -180,8 +190,8 @@ start: `crs:` properties take those numbers directly. Contrast 28 becomes
 `crs:BlueSaturation`. Only a few stages need converting — the look's S-curve,
 the RGB point curve and the black lift are sampled together into
 `crs:ToneCurvePV2012` control points, each channel's point curve goes into its
-own `ToneCurvePV2012Red`, `Green` or `Blue`, and the square becomes the
-`crs:Crop*` fractions, with Straighten as `crs:CropAngle`.
+own `ToneCurvePV2012Red`, `Green` or `Blue`, and Straighten becomes
+`crs:CropAngle`.
 
 The names line up with Lightroom's panels, but the arithmetic under each slider
 is this app's own, so a negative opens close to the JPEG rather than identical
@@ -191,16 +201,23 @@ dehaze, texture, grain, the vignette and the perspective corrections.
 **Share RAW sends the DNG and its sidecar together.** Apart they mean nothing;
 Adobe finds the sidecar by matching base names in the same folder.
 
-Iterum still tries to write the square into the DNG itself first, by narrowing
-its `DefaultCropOrigin`/`DefaultCropSize` — that holds in every converter, not
-just Adobe's, and no pixel moves. Whether iOS will author a DNG container is
-not something to assume, so the write is attempted and the *outcome* reported
-in the RAW section of the develop panel. When it fails, the crop rides in the
-sidecar instead and the two never both apply, which would otherwise crop twice.
+The crop goes into the DNG itself, square or 4:5, by narrowing its
+`DefaultCropOrigin`/`DefaultCropSize`. That is the DNG format's own way of
+saying which part of the sensor is the picture, so it isn't only Adobe's to
+read, and no pixel moves: what is outside it is still in the file. `DNGCrop`
+edits those two entries in place. It used to be asked of ImageIO, which may or
+may not author a DNG container. When a file can't be edited, the crop rides in
+the sidecar as the `crs:Crop*` fractions instead, and the two never both apply,
+which would otherwise crop twice. The *outcome* is reported in the RAW section
+of the develop panel.
+
+One thing that costs: a converter that takes the default crop as the whole
+picture may not offer what is outside it, where a crop in the sidecar can be
+dragged back out.
 
 What the sidecar cannot do is reach a reader that doesn't look for one. Apple
-Photos and Preview show the full frame, and Lightroom mobile expects settings
-embedded in the DNG rather than beside it. Lightroom Classic, Camera Raw,
+Photos and Preview don't read the look out of it, and Lightroom mobile expects
+settings embedded in the DNG rather than beside it. Lightroom Classic, Camera Raw,
 Bridge and Capture One all read it; in Classic, *Metadata ▸ Read Metadata from
 File* forces the issue if an import misses it.
 
@@ -212,6 +229,50 @@ RAW alternate as raw bytes — it returns `PHPhotosError.invalidResource` — an
 writing a second copy of tens of megabytes per shot to work around that isn't
 worth it. **A DNG runs to tens of megabytes, so with RAW on the store grows
 quickly; Delete on a thumbnail is how to reclaim it.**
+
+### A black-and-white negative
+
+A frame shot in black and white has a black-and-white negative. **The sensor
+data itself is grey**, so the DNG opens without colour in a converter that never
+looks at the sidecar.
+
+It is done the way a double exposure is: the photosites are read out of the DNG,
+worked on as numbers, and written back in place of the ones the file came with.
+Each photosite sits behind a red, green or blue filter. `MonochromeNegative`
+works out the brightness of the scene at each one from its neighbours, weighing
+the three colours as the eye does, and writes what a photosite behind that
+filter would have read off a grey subject that bright. The file is still an
+ordinary Bayer negative, and a converter that develops it finds grey everywhere.
+
+There is a more literal way to write one, a DNG with a single grey channel and
+no filters, which is what a monochrome camera makes. Whether Core Image, Photos
+and everything else in the way opens those off a file that says it came from an
+iPhone wasn't something to count on. This opens wherever the colour one does.
+
+**The colour is still inside, for Iterum.** The colour mixer decides how light
+each colour comes out in black and white, which takes knowing what the colours
+were. So the original photosites stay in the file, referenced by nothing, with a
+note at the very end of how to put it back. Re-developing a black-and-white
+frame does that in memory and starts from the colour negative, exactly as it
+was. No other app knows the note is there, and one that rewrites the file may
+drop it. The file is about 24 MB bigger for all this, since the grey photosites
+are written uncompressed.
+
+What it doesn't do:
+
+- **The mixer and Infrared don't reach the DNG.** They shape the JPEG's greys.
+  The negative's are a plain conversion, and there are no colours left in it for
+  another app's mixer to weigh. The sidecar still carries the settings.
+- **White balance tints it.** The grey is grey at the white balance the frame
+  was shot at. Moving it in a converter tints the frame, unless the sidecar,
+  which asks for greyscale, is read too.
+- **Hard edges can keep a trace of colour**, a pixel wide, where a converter's
+  demosaic guesses between photosites. The sidecar's greyscale removes it.
+- **A frame taken before this has a colour DNG**, and keeps it. **Capture
+  Version** makes one that doesn't.
+
+If a negative can't be converted it is kept in colour rather than lost, and the
+RAW section of the develop panel says so.
 
 ### The one control that isn't zeroed
 
@@ -229,7 +290,7 @@ the list above stays off regardless.
 
 A RAW frame is off the sensor in a fraction of a second, and then takes
 several more to become a photograph: demosaiced, graded and encoded at full
-resolution, its negative squared and rewritten, the lot stored and handed to
+resolution, its negative cropped and rewritten, the lot stored and handed to
 the camera roll. The shutter used to wait for all of that, which put several
 seconds between any two photographs whether or not anything was in the way.
 It waits only for the sensor now. The negative is written to
@@ -555,6 +616,31 @@ The ring, either volume button and StreetPad take double exposures, in pairs.
 The **JPG** button and the develop panel's **CAPTURE** stay single frames. A
 first exposure waiting for its second goes on waiting through a JPG.
 
+## The 4:5 frame
+
+**The upright rectangle after the squares** makes the frame 4:5 instead of 1:1.
+It is the same width as the square and a quarter taller, so it takes in more of
+the sensor rather than less: 3024 × 3780 of a 12-megapixel frame's
+3024 × 4032. With the phone on its side it comes out 5:4.
+
+The viewfinder stays the size it was, with the frame standing inside it and
+black down either side, so nothing under it moves when the switch is thrown. The
+thirds are the 4:5's own, and a focus pin stays on what it was put on. In the
+viewer and the loupe a frame is shown whole. In the roll, the wall and the
+favourites it is still a square of its middle.
+
+**The negative is cropped to match**, the same way the square's is — see [The
+negative opens cropped and graded](#the-negative-opens-cropped-and-graded). Each
+frame remembers the shape it was taken in, so re-developing one keeps it,
+whatever the switch says by then.
+
+It is a choice about the picture rather than a way of exposing it, so it works
+with everything: long exposures, double exposures, black and white, the **JPG**
+button, and a lens with no Bayer RAW. It stays where it was left when the app is
+next opened, as black and white does. It holds still while a frame is being
+exposed and while a first exposure waits for its second, since the two halves of
+a pair are one shape.
+
 ## Every photo carries its settings
 
 Captures are JPEG, and each one is written with the profile that made it in
@@ -606,10 +692,11 @@ are centred under the shutter as one row.
 **Above the shutter is one row of switches in two groups**, each lined up with
 the round button below it. At the left, the sub-profiles — the house, the moon
 and the leaf — with the house's left edge on the black-and-white disc's. They
-change what the photograph looks like. At the right, the shutter's own modes —
-an hourglass for [long exposure](#long-exposure) and two squares for [double
-exposure](#double-exposure) — with the squares' right edge on JPG's. They change
-how it is taken, and are there wherever the sensor gives Bayer RAW.
+change what the photograph looks like. At the right, how it is taken — an
+hourglass for [long exposure](#long-exposure), two squares for [double
+exposure](#double-exposure) and an upright rectangle for [4:5](#the-45-frame) —
+with the rectangle's right edge on JPG's. The first two are there wherever the
+sensor gives Bayer RAW, and the rectangle always is.
 
 The glyphs are fourteen points apart in both groups, and each one's target
 reaches seven points to either side of it, so the targets meet without the
@@ -622,14 +709,14 @@ hourglass beside it doesn't move.
 
 The shutter's modes were in the lens row for a while, after the flower, which
 put them among controls about glass. Long exposure and double exposure are one
-or the other, lighting one puts the other out, and neither changes while a
-frame is on the sensor.
+or the other, and lighting one puts the other out; 4:5 goes with either. None of
+the three changes while a frame is on the sensor.
 
 The one thing Apple's version does that this doesn't is crop: the Camera app
 trims the ultra wide down to the wide's field of view, so going macro doesn't
 seem to change lens. Here a crop would be a zoom, which is on the list of
 things deliberately not here, and it would have to follow the frame into its
-negative, its DNG crop and its sidecar. The full ultra-wide square is what you
+negative, its DNG crop and its sidecar. The full ultra-wide frame is what you
 get, and at that distance the subject fills it anyway.
 
 **The wheel is the camera's exposure compensation**, in thirds of a stop
@@ -778,7 +865,8 @@ sharp. Twelve megapixels drawn into four hundred points is a frame that always
 looks sharp. So the loupe shows it at 100% instead — one pixel of the
 photograph on one pixel of the screen — and **the finger is the cursor**:
 press anywhere and that point comes to the middle of the square magnified,
-and it follows the finger from there. Lifting off puts the whole frame back,
+and it follows the finger from there. A finger on the black beside a 4:5 reads
+its nearest edge. Lifting off puts the whole frame back,
 still in the loupe, ready for the next place to look.
 
 It reads as a mode rather than a screen: **a light blue border** around the
@@ -937,11 +1025,15 @@ was already ticked, and squares the finger passes back over go back to how they
 were. Near the top or bottom edge the wall scrolls under it, faster the closer
 the finger gets. A drag that starts up or down scrolls, as always. While it is up, the title that counts what is
 ticked is a dropdown — **Select All**, **Select Today's**, **Select Date…**,
-**Deselect All** — so an afternoon's frames are one tap rather than forty.
+**Select Liked**, **Select Not Liked**, **Deselect All** — so an afternoon's
+frames are one tap rather than forty.
 **Select Date…** lists every day the roll has frames from, newest first, with
 how many beside each; picking one ticks that day's frames in place of whatever
 was ticked and scrolls the wall to the first of them, since a day chosen from a
-list may be a long way down it. Deleting several asks first and says how
+list may be a long way down it. **Select Liked** ticks every frame with a heart
+on it and **Select Not Liked** every frame without one, in place of whatever was
+ticked and across the whole roll; from either, single squares can still be
+ticked and unticked by hand. Deleting several asks first and says how
 many, and the camera roll is asked for the lot in one go — iOS puts its
 confirmation in front of each request, and a dozen frames should be one question
 rather than a dozen. The wall stays in select mode with nothing ticked
@@ -1451,8 +1543,9 @@ back to iOS's own setting when the point is let go.
 A monochrome frame stays monochrome. Loading one for re-developing switches
 B&W on and locks it: the colour it was rendered without isn't in the JPEG, and
 re-developing it back to colour would quietly produce a different photograph
-from the one that was taken. Exporting the DNG still gets you the colour. It
-stays on afterwards, like everything else the last negative put on the sliders
+from the one that was taken. Its negative is [a black-and-white
+one](#a-black-and-white-negative) too, if it was taken since those were made,
+with the colour kept inside for the mixer to work from. It stays on afterwards, like everything else the last negative put on the sliders
 — see [Re-developing a negative](#re-developing-a-negative).
 
 Frames from the **JPG** button, and from **PS** before it, have no negative, so they can't be re-developed — they show
@@ -1478,8 +1571,8 @@ at preview resolution.
 
 **The circle with a diagonal through it**, to the left of the shutter as JPG is
 to its right, renders the frame monochrome; switching it on inverts it to a
-white disc with a black cut. **It is the one setting that outlives the app**:
-everything else on the sliders goes back to the built-in look on a cold launch,
+white disc with a black cut. **It is the one part of the look that outlives the
+app**: everything else on the sliders goes back to the built-in look on a cold launch,
 but black and white is a way of seeing rather than a correction for a frame,
 and somebody who shoots that way shouldn't have to say so again every morning.
 It is kept in `UserDefaults` wherever it changes — this disc, the panel's
@@ -1488,10 +1581,9 @@ puts it back to colour along with everything else. Since it counts as a
 departure from the built-in look, **Reset** is red from launch when it is on. The conversion happens at the *end* of the grade
 rather than the start — so the colour mixer still shapes it, the way a
 black-and-white mixer does:
-desaturating a band changes that band's luminance. The negative keeps its
-colour data, since this is how the frame is rendered rather than what was
-recorded, but peeking at it behind a monochrome look shows it desaturated so
-the two are comparable.
+desaturating a band changes that band's luminance. The negative is written in
+black and white as well, and peeking at it behind a monochrome look shows it
+that way, so the two are comparable.
 
 Storing full-resolution copies is what makes Share work on the original file
 rather than a thumbnail; it also means the app's storage grows with use, and
@@ -1548,7 +1640,7 @@ the shutter; the camera's test is Develop's, so the two go red together, and
 both go back to normal with the one tap.
 
 **Snap** becomes **Capture Version** while a negative is loaded, and runs the same
-pipeline the shutter does — develop, crop, grade, encode, square the DNG,
+pipeline the shutter does — develop, crop, grade, encode, crop the DNG,
 embed the settings — over the stored sensor data instead of the sensor. The
 result is a new shot in its own right, not an edit of the old one, which is
 why both share `prepareNegative`: a captured file and a re-developed one should
@@ -1590,7 +1682,7 @@ every group that wasn't.
   Midpoint, Feather); and grain (Amount, Size, Roughness).
 - **Detail:** sharpening (Amount, Radius) and noise reduction (Luminance,
   Color).
-- **Geometry:** Straighten and the two perspective corrections. The square is
+- **Geometry:** Straighten and the two perspective corrections. The frame is
   kept full: turning or tilting the frame scales it up just far enough that no
   corner shows an edge.
 - **Calibrate:** the three primaries and the Infrared amount.
@@ -1616,7 +1708,7 @@ The histogram is read off whatever the viewer is drawing, a few times a second,
 and lights a corner triangle when the shadows or highlights clip.
 
 A saved frame that was open in the viewer comes along, as the negative behind
-it rather than as the finished JPEG it was: same square, same subject, but live
+it rather than as the finished JPEG it was: same frame, same subject, but live
 under the sliders and ready to be re-developed. Develop changes the controls, not
 what is being looked at.
 
@@ -1867,9 +1959,9 @@ negative under the sliders, the favourites open, an exposure pinned five stops
 out, a look three sliders from the one it ships with. So arriving this way puts
 all of it back — capture screen, auto exposure, the wide lens, the built-in
 profile, both exposures at zero, StreetPad put away — and a camera reached in a
-hurry is the camera you learned rather than the one you left. The one thing
-that stays is black and white, which survives a relaunch anyway and is not
-something anybody is in the middle of: it is how they shoot. Opening the app any other way is
+hurry is the camera you learned rather than the one you left. Two things stay,
+black and white and the 4:5 frame. Both survive a relaunch anyway, and neither
+is something anybody is in the middle of: they are how somebody shoots. Opening the app any other way is
 untouched: coming back to it is coming back to what you were doing.
 
 An app cannot tell a launch from a resume, so the two entries say which is

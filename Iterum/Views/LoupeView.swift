@@ -39,6 +39,8 @@ struct LoupeSource: Equatable {
     /// in the viewer. Under the sliders the live one is used instead — see
     /// `LoupeView.profile`.
     var profile: PositiveFilmProfile
+    /// The shape it was framed in, which its negative is cropped to.
+    var aspect: FrameAspect
     /// True while the sliders are open, where the graded side is made rather
     /// than read: the JPEG on disk is the frame as it was taken, and what is
     /// being looked at there is the frame as it is being developed.
@@ -94,9 +96,10 @@ struct LoupeView: View {
     /// How much of the frame the loupe asks for.
     ///
     /// A 12MP square is a little over 3000 pixels a side, so this is the whole
-    /// of one and no more than the sensor has to give. The viewer's own copy is
-    /// decoded to about a thousand, which is exactly the detail this mode
-    /// exists to get past — so the loupe reads its own.
+    /// of one and no more than the sensor has to give — and it is the long side
+    /// that is being asked for, so a 4:5 asks for that much more. The viewer's
+    /// own copy is decoded to about a thousand, which is exactly the detail
+    /// this mode exists to get past — so the loupe reads its own.
     private static let pixels: CGFloat = 3200
 
     /// Everything a still has to be remade for: which frame, which of its two
@@ -121,11 +124,12 @@ struct LoupeView: View {
 
             if let image {
                 let zoom = magnification(for: image)
+                let fitted = fittedSize(of: image)
                 Image(uiImage: image)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: edge * zoom, height: edge * zoom)
-                    .offset(offset(zoom: zoom))
+                    .frame(width: fitted.width * zoom, height: fitted.height * zoom)
+                    .offset(offset(zoom: zoom, fitted: fitted))
             }
 
             if isLoading {
@@ -164,6 +168,15 @@ struct LoupeView: View {
         .task(id: request) { await load() }
     }
 
+    /// The frame at its own shape, as large as fits in the viewer: all of it
+    /// for a square, and all of one side for a 4:5.
+    private func fittedSize(of image: UIImage) -> CGSize {
+        let long = max(image.size.width, image.size.height)
+        guard long > 0 else { return CGSize(width: edge, height: edge) }
+        return CGSize(width: edge * image.size.width / long,
+                      height: edge * image.size.height / long)
+    }
+
     /// How far the frame has to be blown up for one of its pixels to land on
     /// one of the screen's.
     ///
@@ -174,21 +187,22 @@ struct LoupeView: View {
     /// preview frame, or a negative that wouldn't develop — is already at 100%,
     /// and stretching it further would only make a soft image bigger.
     private func magnification(for image: UIImage) -> CGFloat {
-        guard cursor != nil, edge > 0, displayScale > 0 else { return 1 }
-        return max(1, image.size.width * image.scale / (edge * displayScale))
+        let fitted = fittedSize(of: image)
+        guard cursor != nil, fitted.width > 0, displayScale > 0 else { return 1 }
+        return max(1, image.size.width * image.scale / (fitted.width * displayScale))
     }
 
     /// Brings the point under the finger to the middle of the square.
     ///
     /// The magnified frame is centred by the layout, so the offset is how far
-    /// the cursor sits from its centre, at the magnified scale. With no finger
-    /// down there is no cursor and the frame sits whole and centred.
-    private func offset(zoom: CGFloat) -> CGSize {
-        guard let cursor, edge > 0 else { return .zero }
-        let x = min(max(cursor.x / edge, 0), 1)
-        let y = min(max(cursor.y / edge, 0), 1)
-        return CGSize(width: edge * zoom * (0.5 - x),
-                      height: edge * zoom * (0.5 - y))
+    /// the cursor sits from its centre, at the magnified scale — and no further
+    /// than the frame's own edge, for a finger on the black beside a 4:5. With
+    /// no finger down there is no cursor and the frame sits whole and centred.
+    private func offset(zoom: CGFloat, fitted: CGSize) -> CGSize {
+        guard let cursor else { return .zero }
+        let x = min(max(cursor.x - edge / 2, -fitted.width / 2), fitted.width / 2)
+        let y = min(max(cursor.y - edge / 2, -fitted.height / 2), fitted.height / 2)
+        return CGSize(width: -x * zoom, height: -y * zoom)
     }
 
     /// Reads or makes whichever rendering is up, at loupe size.
@@ -211,7 +225,7 @@ struct LoupeView: View {
         let source = self.source
         let profile = self.profile
         let wantsRAW = showsRAW && source.rawURL != nil
-        let pixels = LoupeView.pixels
+        let pixels = LoupeView.pixels * CGFloat(source.aspect.ratio)
 
         let loaded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
             let context = CIContext(options: [.cacheIntermediates: false])
@@ -221,6 +235,7 @@ struct LoupeView: View {
             if wantsRAW, let rawURL = source.rawURL {
                 return RAWDeveloper.previewImage(at: rawURL,
                                                  profile: profile,
+                                                 aspect: source.aspect,
                                                  maxPixelSize: pixels,
                                                  context: context)
             }
@@ -238,6 +253,7 @@ struct LoupeView: View {
             guard let rawURL = source.rawURL,
                   let developed = RAWDeveloper.developedImage(at: rawURL,
                                                               profile: profile,
+                                                              aspect: source.aspect,
                                                               maxPixelSize: pixels) else {
                 return ShotStore.image(at: source.jpegURL, maxPixelSize: pixels)
             }

@@ -6,7 +6,7 @@
 //
 //  A RAW frame is off the sensor in a fraction of a second, and then takes
 //  several more to become a photograph: demosaiced, graded and encoded at full
-//  resolution, its negative squared and written, the lot stored and handed to
+//  resolution, its negative cropped and written, the lot stored and handed to
 //  the camera roll. The shutter used to wait for all of it. Now it waits only
 //  for the sensor: the negative is written here as it arrives, the shutter is
 //  free again, and the frames are developed one at a time, oldest first, behind
@@ -45,7 +45,7 @@ protocol BufferDeveloper: AnyObject {
     /// Develops, crops, grades and encodes the frame. This is the part that
     /// reaches for the GPU, so it is only ever asked for in the foreground.
     func develop(_ negative: CaptureBuffer.Negative) throws -> Data
-    /// Squares the negative and files the frame in the roll and the camera
+    /// Crops the negative and files the frame in the roll and the camera
     /// roll. Files only.
     func finish(_ negative: CaptureBuffer.Negative, jpeg: Data) throws
     /// A frame that could not be developed and has been given up on.
@@ -82,6 +82,8 @@ final class CaptureBuffer: ObservableObject {
         /// off the sensor.
         let metadata: [String: Any]
         let profile: PositiveFilmProfile
+        /// The shape it was framed in.
+        let aspect: FrameAspect
         /// Which button took it: the shutter, or the JPG button beside it.
         /// The roll marks the second.
         var origin: Shot.Origin = .camera
@@ -89,7 +91,7 @@ final class CaptureBuffer: ObservableObject {
         /// The same frame with one negative in place of whatever it had.
         func replacingData(_ data: Data) -> Negative {
             Negative(id: id, takenAt: takenAt, data: data, second: nil, isRAW: isRAW,
-                     metadata: metadata, profile: profile, origin: origin)
+                     metadata: metadata, profile: profile, aspect: aspect, origin: origin)
         }
     }
 
@@ -149,12 +151,13 @@ final class CaptureBuffer: ObservableObject {
                isRAW: Bool,
                metadata: [String: Any],
                profile: PositiveFilmProfile,
+               aspect: FrameAspect,
                takenAt: Date,
                second: Data? = nil,
                origin: Shot.Origin = .camera) throws {
         let id = UUID()
         try write(id, data: data, second: second, isRAW: isRAW, metadata: metadata,
-                  profile: profile, takenAt: takenAt, origin: origin)
+                  profile: profile, aspect: aspect, takenAt: takenAt, origin: origin)
 
         let expected = locked { expectedDuration }
         DispatchQueue.main.async { [weak self] in
@@ -185,10 +188,11 @@ final class CaptureBuffer: ObservableObject {
               data: Data,
               metadata: [String: Any],
               profile: PositiveFilmProfile,
+              aspect: FrameAspect,
               takenAt: Date) throws {
         do {
             try write(id, data: data, second: nil, isRAW: true, metadata: metadata,
-                      profile: profile, takenAt: takenAt)
+                      profile: profile, aspect: aspect, takenAt: takenAt)
         } catch {
             release(id)
             throw error
@@ -214,6 +218,7 @@ final class CaptureBuffer: ObservableObject {
                        isRAW: Bool,
                        metadata: [String: Any],
                        profile: PositiveFilmProfile,
+                       aspect: FrameAspect,
                        takenAt: Date,
                        origin: Shot.Origin = .camera) throws {
         let fileManager = FileManager.default
@@ -221,7 +226,7 @@ final class CaptureBuffer: ObservableObject {
             try data.write(to: dataURL(id, isRAW: isRAW))
             if let second { try second.write(to: secondURL(id)) }
             try writeRecord(id: id, takenAt: takenAt, isRAW: isRAW, profile: profile,
-                            metadata: metadata, origin: origin)
+                            aspect: aspect, metadata: metadata, origin: origin)
         } catch {
             try? fileManager.removeItem(at: dataURL(id, isRAW: isRAW))
             try? fileManager.removeItem(at: secondURL(id))
@@ -291,7 +296,8 @@ final class CaptureBuffer: ObservableObject {
             } catch {
                 developer.report(error)
                 try? admit(data: second, isRAW: true, metadata: negative.metadata,
-                           profile: negative.profile, takenAt: negative.takenAt)
+                           profile: negative.profile, aspect: negative.aspect,
+                           takenAt: negative.takenAt)
                 try? FileManager.default.removeItem(at: secondURL(id))
                 negative = negative.replacingData(negative.data)
             }
@@ -369,6 +375,7 @@ final class CaptureBuffer: ObservableObject {
                              takenAt: Date,
                              isRAW: Bool,
                              profile: PositiveFilmProfile,
+                             aspect: FrameAspect,
                              metadata: [String: Any],
                              origin: Shot.Origin) throws {
         let profileData = try JSONEncoder().encode(profile)
@@ -376,6 +383,7 @@ final class CaptureBuffer: ObservableObject {
             "takenAt": takenAt,
             "isRAW": isRAW,
             "profile": profileData,
+            "aspect": aspect.rawValue,
             "origin": origin.rawValue,
         ]
 
@@ -400,6 +408,7 @@ final class CaptureBuffer: ObservableObject {
         var profile: PositiveFilmProfile
         var metadata: [String: Any]?
         var gps: [String: Any]?
+        var aspect: FrameAspect
         var origin: Shot.Origin
     }
 
@@ -417,8 +426,11 @@ final class CaptureBuffer: ObservableObject {
                       profile: profile,
                       metadata: plist["metadata"] as? [String: Any],
                       gps: plist["gps"] as? [String: Any],
-                      // Records written before the JPG button have none, and
-                      // were all the shutter's.
+                      // Records written before there was a choice of shape
+                      // have none, and were all square.
+                      aspect: (plist["aspect"] as? String).flatMap(FrameAspect.init(rawValue:)) ?? .square,
+                      // Nor one of these before the JPG button, when they were
+                      // all the shutter's.
                       origin: (plist["origin"] as? String).flatMap(Shot.Origin.init(rawValue:)) ?? .camera)
     }
 
@@ -440,6 +452,7 @@ final class CaptureBuffer: ObservableObject {
                         isRAW: record.isRAW,
                         metadata: metadata,
                         profile: record.profile,
+                        aspect: record.aspect,
                         origin: record.origin)
     }
 

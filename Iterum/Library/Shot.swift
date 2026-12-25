@@ -52,6 +52,9 @@ struct Shot: Codable, Identifiable, Equatable {
     /// taken before the app started asking.
     var assetIdentifier: String?
     var profile: PositiveFilmProfile
+    /// The shape it was framed in, which its negative is cropped to whenever it
+    /// is developed again. A version keeps the shape of the frame it came from.
+    var aspect: FrameAspect
 
     init(id: UUID = UUID(),
          title: String = "",
@@ -63,7 +66,8 @@ struct Shot: Codable, Identifiable, Equatable {
          origin: Origin = .camera,
          isFavorite: Bool = false,
          assetIdentifier: String? = nil,
-         profile: PositiveFilmProfile) {
+         profile: PositiveFilmProfile,
+         aspect: FrameAspect = .square) {
         self.id = id
         self.title = title
         self.caption = caption
@@ -75,6 +79,7 @@ struct Shot: Codable, Identifiable, Equatable {
         self.isFavorite = isFavorite
         self.assetIdentifier = assetIdentifier
         self.profile = profile
+        self.aspect = aspect
     }
 
     /// What to show when the shot hasn't been given a name.
@@ -94,7 +99,7 @@ struct Shot: Codable, Identifiable, Equatable {
 /// Hand-written for the same reason the profile's is: a sidecar written before
 /// `origin` existed still has to load, and a synthesised decode would throw on
 /// the missing key and take the shot with it. Those shots read as ordinary
-/// captures.
+/// captures, and the ones from before there was a choice of shape as square.
 ///
 /// In an extension so the memberwise initialiser above survives.
 extension Shot {
@@ -105,7 +110,7 @@ extension Shot {
         // became the caption. The sidecars already on disk still have to load.
         case caption = "notes"
         case imageFileName, rawFileName, xmpFileName
-        case origin, isFavorite, assetIdentifier, profile
+        case origin, isFavorite, assetIdentifier, profile, aspect
     }
 
     init(from decoder: Decoder) throws {
@@ -120,6 +125,7 @@ extension Shot {
                   origin: ((try? container.decodeIfPresent(Origin.self, forKey: .origin)) ?? nil) ?? .camera,
                   isFavorite: ((try? container.decodeIfPresent(Bool.self, forKey: .isFavorite)) ?? nil) ?? false,
                   assetIdentifier: try container.decodeIfPresent(String.self, forKey: .assetIdentifier),
-                  profile: try container.decode(PositiveFilmProfile.self, forKey: .profile))
+                  profile: try container.decode(PositiveFilmProfile.self, forKey: .profile),
+                  aspect: ((try? container.decodeIfPresent(FrameAspect.self, forKey: .aspect)) ?? nil) ?? .square)
     }
 }

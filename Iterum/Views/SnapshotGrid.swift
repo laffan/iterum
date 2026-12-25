@@ -304,7 +304,9 @@ private struct SnapshotThumbnail: View {
             if let image {
                 Image(uiImage: image)
                     .resizable()
-                    .aspectRatio(contentMode: .fill)
+                    // A square on the wall is filled; the frame on its own is
+                    // shown whole.
+                    .aspectRatio(contentMode: edge == nil ? .fit : .fill)
             } else {
                 Color.white.opacity(0.07)
             }

@@ -69,12 +69,13 @@ private struct ShotRow: View {
         HStack(spacing: 12) {
             Group {
                 if let thumbnail {
-                    Image(uiImage: thumbnail).resizable()
+                    Image(uiImage: thumbnail)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
                 } else {
                     Rectangle().fill(.quaternary)
                 }
             }
-            .aspectRatio(1, contentMode: .fill)
             .frame(width: 62, height: 62)
             .clipShape(RoundedRectangle(cornerRadius: 6))
 

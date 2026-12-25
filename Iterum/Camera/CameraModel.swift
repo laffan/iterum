@@ -3,7 +3,7 @@
 //  Iterum
 //
 //  Owns the capture session, feeds graded frames to the preview, and turns a
-//  shutter press into a square, graded file in the camera roll.
+//  shutter press into a cropped, graded file in the camera roll.
 //
 
 import AVFoundation
@@ -89,14 +89,29 @@ final class CameraModel: NSObject, ObservableObject {
     @Published private(set) var negativeStatus: NegativeStatus? = nil
 
     struct NegativeStatus {
-        /// The square was written into the DNG's own default-crop rectangle,
+        /// The frame was written into the DNG's own default-crop rectangle,
         /// so every converter sees it — not just the ones that read XMP.
         var croppedInFile: Bool
         /// The Camera Raw settings were embedded in the DNG. Adobe stores
         /// settings inside a DNG rather than beside it, so this is what makes
         /// the look travel reliably.
         var settingsEmbedded: Bool
+        /// The sensor image was written in black and white. Nil for a frame
+        /// shot in colour; false for one that should have been and couldn't be,
+        /// whose negative is in colour with the settings saying otherwise.
+        var isMonochrome: Bool?
     }
+
+    /// The shape of the next frame: the 4:5 after the squares in the row above
+    /// the shutter, or the square it is without.
+    ///
+    /// A decision about the picture rather than a mode of the camera, so unlike
+    /// the two beside it, it works in every one of them, with or without RAW,
+    /// and is where it was left the next time the app opens — as black and
+    /// white is.
+    @Published private(set) var aspect: FrameAspect = .square
+
+    private static let aspectKey = "camera.aspect"
 
     /// The lenses this device offers, and the one in use.
     @Published private(set) var lenses: [Lens] = []
@@ -161,6 +176,7 @@ final class CameraModel: NSObject, ObservableObject {
         let dng: Data
         let metadata: [String: Any]
         let profile: PositiveFilmProfile
+        let aspect: FrameAspect
         let takenAt: Date
         /// How far under the wheel it was taken: none with both pins set,
         /// since compensation moves nothing then.
@@ -197,9 +213,10 @@ final class CameraModel: NSObject, ObservableObject {
     /// True while the loaded negative was shot in black and white.
     ///
     /// A monochrome frame stays monochrome: the colour it was rendered without
-    /// isn't recoverable from the JPEG, and re-filtering it back to colour
-    /// would quietly produce a different photograph from the one that was
-    /// taken. The colour is still in the DNG for anyone who exports it.
+    /// isn't recoverable from the JPEG, its negative is a black-and-white one,
+    /// and re-filtering it back to colour would quietly produce a different
+    /// photograph from the one that was taken. The colour that is kept inside
+    /// the DNG is for deciding what the greys are — see `MonochromeNegative`.
     var isMonochromeLocked: Bool { versionSource?.profile.blackAndWhite == true }
 
     /// The settings the negative under the sliders arrived with — what it was
@@ -232,11 +249,13 @@ final class CameraModel: NSObject, ObservableObject {
 
     /// True while focus is pinned to a point rather than roaming.
     @Published private(set) var isFocusLocked = false
-    /// Where focus is pinned, in the square's own coordinates (x right, y
-    /// down, 0...1), for as long as it is. Main thread. Kept here rather than
-    /// only on the device, because the device changes with the lens and the
-    /// pin does not.
-    private var focusPin: CGPoint?
+    /// Where focus is pinned, in the centred square's coordinates — x right, y
+    /// down, 0...1 across it, and a little past either end for the parts of a
+    /// taller frame that are outside it — for as long as it is. Main thread.
+    /// Kept here rather than only on the device, because the device changes
+    /// with the lens and the pin does not, and in the square's terms rather
+    /// than the frame's, because the frame changes shape and the pin does not.
+    @Published private(set) var focusPin: CGPoint?
 
     // MARK: - Exposure
 
@@ -339,6 +358,9 @@ final class CameraModel: NSObject, ObservableObject {
     /// into one the device understands. Written on the capture queue.
     private let frameLock = NSLock()
     private var portraitFrameSize: CGSize = .zero
+    /// `aspect` for the capture queue, which crops every frame to it and must
+    /// not touch main-thread published state. Guarded by the same lock.
+    private var liveAspect: FrameAspect = .square
 
     private var videoDevice: AVCaptureDevice?
     private var videoInput: AVCaptureDeviceInput?
@@ -397,6 +419,10 @@ final class CameraModel: NSObject, ObservableObject {
     /// the button was pressed.
     private var capturedOrigin: Shot.Origin = .camera
 
+    /// The shape it was framed in, likewise: the toggle is free again before
+    /// the frame is in.
+    private var capturedAspect: FrameAspect = .square
+
     private let stillContext = CIContext(options: [.cacheIntermediates: false])
     /// The buffer's own, asking for a lower priority than the preview's renders
     /// get, so that the viewfinder comes first while frames are developed
@@ -420,6 +446,11 @@ final class CameraModel: NSObject, ObservableObject {
         lookRevisionObserver = look.$revision
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshVersionPreview() }
+
+        if let stored = UserDefaults.standard.string(forKey: CameraModel.aspectKey),
+           let aspect = FrameAspect(rawValue: stored) {
+            setAspect(aspect)
+        }
 
         buffer.developer = self
         buffer.$frames
@@ -621,8 +652,9 @@ final class CameraModel: NSObject, ObservableObject {
     /// The preview is pinned to portrait and a capture no longer is, so a frame
     /// saved straight from the screen would be the one photograph in the app
     /// that still came out sideways. The difference between the two angles is
-    /// the quarter turn it needs — and a quarter turn of a centred square is
-    /// the same square, so nothing is reframed, only turned.
+    /// the quarter turn it needs — and a quarter turn of a centred frame is
+    /// the same frame, so nothing is reframed, only turned: a square is still
+    /// that square, and a 4:5 becomes the 5:4 a capture would have been.
     ///
     /// Both angles are measured the same way round from the sensor's own
     /// orientation, so the turn is simply the difference. Hold the phone with
@@ -642,8 +674,8 @@ final class CameraModel: NSObject, ObservableObject {
         default: return image
         }
 
-        // Back to the origin afterwards, so a turned frame has the same extent
-        // a squared one does and everything downstream can go on assuming it.
+        // Back to the origin afterwards, where a cropped frame's extent starts
+        // and everything downstream can go on assuming it does.
         let turned = image.oriented(orientation)
         return turned.transformed(by: CGAffineTransform(translationX: -turned.extent.minX,
                                                         y: -turned.extent.minY))
@@ -1068,6 +1100,7 @@ final class CameraModel: NSObject, ObservableObject {
                                       isRAW: true,
                                       metadata: held.metadata,
                                       profile: held.profile,
+                                      aspect: held.aspect,
                                       takenAt: held.takenAt)
             } catch {
                 self.reportError(error.localizedDescription)
@@ -1142,6 +1175,7 @@ final class CameraModel: NSObject, ObservableObject {
                              isRAW: true,
                              metadata: held.metadata,
                              profile: profile,
+                             aspect: held.aspect,
                              takenAt: held.takenAt,
                              second: second)
         } catch {
@@ -1164,6 +1198,39 @@ final class CameraModel: NSObject, ObservableObject {
                 }
             }
         }
+    }
+
+    // MARK: - Frame
+
+    /// Square to 4:5, or back.
+    ///
+    /// Not with a frame on the sensor, a long exposure running or a first
+    /// exposure waiting for its second: each of those was framed in one shape,
+    /// and the viewfinder goes on showing the shape it will come out in.
+    ///
+    /// A focus pin outlasts the change, since the middle of the picture is the
+    /// same either way — unless it was in the part that has just been cut off.
+    func toggleAspect() {
+        guard canChangeAspect else { return }
+        setAspect(aspect == .square ? .fourFive : .square)
+        UserDefaults.standard.set(aspect.rawValue, forKey: CameraModel.aspectKey)
+        if let focusPin, !contains(focusPin) { releaseFocus() }
+    }
+
+    var canChangeAspect: Bool {
+        !isExposing && longExposureRun == nil && !isHoldingExposure
+    }
+
+    private func setAspect(_ aspect: FrameAspect) {
+        self.aspect = aspect
+        frameLock.lock()
+        liveAspect = aspect
+        frameLock.unlock()
+    }
+
+    /// Whether a point in the centred square's coordinates is in the frame.
+    private func contains(_ point: CGPoint) -> Bool {
+        abs(point.x - 0.5) <= 0.5 && abs(point.y - 0.5) <= CGFloat(aspect.ratio) / 2
     }
 
     /// Swaps the session's input. RAW support is per-lens, so it is resolved
@@ -1285,6 +1352,7 @@ final class CameraModel: NSObject, ObservableObject {
         exposureIsBuffered = isBuffered
         wantsTitle = titled
         capturedOrigin = origin
+        capturedAspect = aspect
         capturedProfile = look.profile
         capturedAt = Date()
 
@@ -1355,6 +1423,7 @@ final class CameraModel: NSObject, ObservableObject {
         exposureIsBuffered = true
         wantsTitle = false
         capturedOrigin = .preview
+        capturedAspect = aspect
         capturedProfile = look.profile
         capturedAt = Date()
 
@@ -1401,6 +1470,7 @@ final class CameraModel: NSObject, ObservableObject {
         longExposureClock.arm(seconds: longExposureSeconds)
 
         let profile = look.profile
+        let aspect = self.aspect
         let takenAt = Date()
         let seconds = longExposureSeconds
         let pinnedShutter = shutterSpeed?.duration
@@ -1436,7 +1506,8 @@ final class CameraModel: NSObject, ObservableObject {
                 DispatchQueue.main.async { self.longExposureTaken() }
             },
             completion: { [weak self] result in
-                self?.finishLongExposure(result, in: place.id, profile: profile, takenAt: takenAt)
+                self?.finishLongExposure(result, in: place.id, profile: profile,
+                                         aspect: aspect, takenAt: takenAt)
             })
         longExposureRun = run
 
@@ -1508,6 +1579,7 @@ final class CameraModel: NSObject, ObservableObject {
     private func finishLongExposure(_ result: Result<LongExposureRun.Outcome, Error>,
                                     in place: UUID?,
                                     profile: PositiveFilmProfile,
+                                    aspect: FrameAspect,
                                     takenAt: Date) {
         guard let place else { return }
         switch result {
@@ -1517,6 +1589,7 @@ final class CameraModel: NSObject, ObservableObject {
                                 data: outcome.dng,
                                 metadata: placed(outcome.metadata),
                                 profile: profile,
+                                aspect: aspect,
                                 takenAt: takenAt)
             } catch {
                 reportError(error.localizedDescription)
@@ -1555,8 +1628,9 @@ final class CameraModel: NSObject, ObservableObject {
 
     // MARK: - Focus
 
-    /// Pins focus to a point, given in the displayed square's own normalised
-    /// coordinates: x right, y down, 0...1.
+    /// Pins focus to a point, given in the centred square's own normalised
+    /// coordinates: x right, y down, 0...1, and past either end for the parts
+    /// of a taller frame that are outside the square.
     ///
     /// What is pinned is the point on the screen, not the distance it was at.
     /// This used to be `.autoFocus`, which focuses once and then holds that
@@ -1630,7 +1704,7 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
-    /// Turns a point on the square preview into one `focusPointOfInterest`
+    /// Turns a point on the preview into one `focusPointOfInterest`
     /// understands.
     ///
     /// Two conversions stack. The square is a centred crop of the portrait
@@ -1753,11 +1827,13 @@ final class CameraModel: NSObject, ObservableObject {
 
     private func developSource(at url: URL) {
         let profile = look.profile
+        let aspect = versionSource?.aspect ?? .square
         let edge = previewEdge
 
         developQueue.async { [weak self] in
             let developed = RAWDeveloper.developedImage(at: url,
                                                         profile: profile,
+                                                        aspect: aspect,
                                                         maxPixelSize: edge)
             DispatchQueue.main.async {
                 guard let self, self.versionSource != nil else { return }
@@ -1809,7 +1885,7 @@ final class CameraModel: NSObject, ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let data = try Data(contentsOf: rawURL)
+                let data = try RAWDeveloper.negative(at: rawURL)
                 var properties = RAWDeveloper.properties(of: data)
                 // A version is the same photograph, taken in the same place —
                 // but the negative was never given a coordinate, so the one
@@ -1825,20 +1901,21 @@ final class CameraModel: NSObject, ObservableObject {
                     orientation: RAWDeveloper.orientation(from: properties)
                 )
                 let graded = self.look.finalFilter(for: profile)
-                    .apply(to: upright.centerSquareCropped())
+                    .apply(to: upright.centerCropped(to: shot.aspect))
 
                 let jpeg = try PhotoEncoder.jpeg(from: graded,
                                                  profile: profile,
                                                  sourceMetadata: properties,
                                                  context: self.stillContext)
 
-                let negative = self.prepareNegative(data, profile: profile)
+                let negative = self.prepareNegative(data, profile: profile, aspect: shot.aspect)
 
                 let version = try self.store.add(imageData: jpeg,
                                                  rawData: negative.data,
                                                  xmp: negative.xmp,
                                                  origin: .develop,
-                                                 profile: profile)
+                                                 profile: profile,
+                                                 aspect: shot.aspect)
                 let identifier = try await self.library.save(jpeg)
                 self.store.setAssetIdentifier(identifier, for: version)
 
@@ -1852,32 +1929,47 @@ final class CameraModel: NSObject, ObservableObject {
         }
     }
 
-    /// Squares the negative and writes the look into it, reporting what landed.
+    /// Crops the negative, writes the look into it and takes its colour out if
+    /// it was shot in black and white, reporting what landed.
     ///
     /// Shared by a live capture and a re-filter so the two produce identical
     /// files — the only difference between them is where the sensor data came
     /// from.
     private func prepareNegative(_ data: Data,
-                                 profile: PositiveFilmProfile) -> (data: Data, xmp: String) {
-        // Square the file itself first — that narrows its default-crop
-        // rectangle without moving a pixel, and holds in every converter. If
-        // iOS won't author the container, the same rectangle travels in the XMP
-        // instead. Only ever one of the two, or the frame would be cropped
-        // twice.
-        let squared = RAWCropper.squareCropped(data)
-        let cropInXMP = squared == nil ? RAWCropper.squareCropFractions(data) : nil
+                                 profile: PositiveFilmProfile,
+                                 aspect: FrameAspect) -> (data: Data, xmp: String) {
+        // Crop the file itself first — that narrows its default-crop rectangle
+        // without moving a pixel, and holds in every converter. If the file
+        // can't be written into, the same rectangle travels in the XMP instead.
+        // Only ever one of the two, or the frame would be cropped twice.
+        let cropped = try? DNGCrop.cropped(data, to: aspect)
+        let cropInXMP = cropped == nil ? RAWCropper.cropFractions(data, aspect: aspect) : .whole
         let settings = CameraRawSidecar.xmp(for: profile, crop: cropInXMP)
 
         // Adobe keeps develop settings inside a DNG rather than beside it, so
         // embedding is what actually makes the look travel. The sidecar is
         // written either way as a fallback.
-        let embedded = RAWCropper.embedding(settings, into: squared ?? data)
+        let embedded = RAWCropper.embedding(settings, into: cropped ?? data)
+        var negative = embedded ?? cropped ?? data
 
-        let status = NegativeStatus(croppedInFile: squared != nil,
-                                    settingsEmbedded: embedded != nil)
+        // Last, because the way back to the colour is written at the very end
+        // of the file and has to describe the file as it is by then. A negative
+        // that can't be converted keeps its colour, and the settings beside it
+        // still ask for black and white.
+        var isMonochrome: Bool?
+        if profile.blackAndWhite {
+            let converted = try? MonochromeNegative.written(from: negative,
+                                                            greyPreview: RAWDeveloper.greyPreview)
+            isMonochrome = converted != nil
+            negative = converted ?? negative
+        }
+
+        let status = NegativeStatus(croppedInFile: cropped != nil,
+                                    settingsEmbedded: embedded != nil,
+                                    isMonochrome: isMonochrome)
         DispatchQueue.main.async { [weak self] in self?.negativeStatus = status }
 
-        return (embedded ?? squared ?? data, settings)
+        return (negative, settings)
     }
 
     // MARK: - The frame left behind
@@ -2083,6 +2175,7 @@ final class CameraModel: NSObject, ObservableObject {
                             isRAW: Bool,
                             metadata: [String: Any],
                             profile: PositiveFilmProfile,
+                            aspect: FrameAspect,
                             context: CIContext) throws -> Data {
         // A RAW capture is demosaiced here rather than by Apple, so the look
         // lands on sensor data instead of on their finished JPEG.
@@ -2105,7 +2198,7 @@ final class CameraModel: NSObject, ObservableObject {
         // and always through a full-resolution LUT even if the preview was
         // running on a draft one mid-drag.
         let graded = look.finalFilter(for: profile)
-            .apply(to: upright.centerSquareCropped())
+            .apply(to: upright.centerCropped(to: aspect))
 
         return try PhotoEncoder.jpeg(from: graded,
                                      profile: profile,
@@ -2113,7 +2206,7 @@ final class CameraModel: NSObject, ObservableObject {
                                      context: context)
     }
 
-    /// The other half: squares the negative and records the shot. Files only.
+    /// The other half: crops the negative and records the shot. Files only.
     ///
     /// The negative is kept in the app's store, where the strip can share it.
     /// Only the graded frame goes to the camera roll.
@@ -2121,6 +2214,7 @@ final class CameraModel: NSObject, ObservableObject {
                           negative data: Data,
                           isRAW: Bool,
                           profile: PositiveFilmProfile,
+                          aspect: FrameAspect,
                           origin: Shot.Origin,
                           id: UUID = UUID(),
                           createdAt: Date = Date()) throws -> Shot {
@@ -2128,7 +2222,7 @@ final class CameraModel: NSObject, ObservableObject {
         var xmp: String?
 
         if isRAW {
-            let prepared = prepareNegative(data, profile: profile)
+            let prepared = prepareNegative(data, profile: profile, aspect: aspect)
             negative = prepared.data
             xmp = prepared.xmp
         }
@@ -2139,7 +2233,8 @@ final class CameraModel: NSObject, ObservableObject {
                              rawData: negative,
                              xmp: xmp,
                              origin: origin,
-                             profile: profile)
+                             profile: profile,
+                             aspect: aspect)
     }
 }
 
@@ -2173,6 +2268,7 @@ extension CameraModel: BufferDeveloper {
                        isRAW: negative.isRAW,
                        metadata: negative.metadata,
                        profile: negative.profile,
+                       aspect: negative.aspect,
                        context: bufferContext)
     }
 
@@ -2187,6 +2283,7 @@ extension CameraModel: BufferDeveloper {
                                 negative: negative.data,
                                 isRAW: negative.isRAW,
                                 profile: negative.profile,
+                                aspect: negative.aspect,
                                 origin: negative.origin,
                                 id: negative.id,
                                 createdAt: negative.takenAt)
@@ -2223,12 +2320,13 @@ extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate {
         let frame = CIImage(cvPixelBuffer: pixelBuffer)
         frameLock.lock()
         portraitFrameSize = frame.extent.size
+        let aspect = liveAspect
         frameLock.unlock()
 
-        var image = frame.centerSquareCropped()
+        var image = frame.centerCropped(to: aspect)
 
         // Grade at preview resolution, never larger.
-        let edge = image.extent.width
+        let edge = min(image.extent.width, image.extent.height)
         if edge > previewEdge {
             let scale = previewEdge / edge
             image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
@@ -2278,6 +2376,7 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
         }
 
         let profile = capturedProfile
+        let aspect = capturedAspect
         let origin = capturedOrigin
         let takenAt = capturedAt
         // The coordinate is read now, as the frame comes off the sensor. A
@@ -2290,7 +2389,7 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
             switch stage {
             case .first(let stopsUnder)? where isRAW:
                 holdExposure(HeldExposure(dng: data, metadata: metadata, profile: profile,
-                                          takenAt: takenAt, stopsUnder: stopsUnder))
+                                          aspect: aspect, takenAt: takenAt, stopsUnder: stopsUnder))
                 return
             case .second(let held)? where isRAW:
                 completeDoubleExposure(held, second: data, profile: profile)
@@ -2303,6 +2402,7 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
                                  isRAW: isRAW,
                                  metadata: metadata,
                                  profile: profile,
+                                 aspect: aspect,
                                  takenAt: takenAt,
                                  origin: origin)
             } catch {
@@ -2321,11 +2421,13 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
                                                isRAW: isRAW,
                                                metadata: metadata,
                                                profile: profile,
+                                               aspect: aspect,
                                                context: self.stillContext)
                 let shot = try self.fileShot(jpeg: jpeg,
                                              negative: data,
                                              isRAW: isRAW,
                                              profile: profile,
+                                             aspect: aspect,
                                              origin: origin,
                                              createdAt: takenAt)
                 let identifier = try await self.library.save(jpeg)

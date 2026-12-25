@@ -27,6 +27,7 @@ import CoreImage
 import Foundation
 import ImageIO
 import UIKit
+import UniformTypeIdentifiers
 
 enum RAWDeveloper {
 
@@ -86,15 +87,30 @@ enum RAWDeveloper {
         return image
     }
 
-    /// The negative developed and cropped to the same square as the JPEG, with
+    /// A negative out of the store, in colour.
+    ///
+    /// One shot in black and white is a black-and-white DNG to everything that
+    /// opens it, with the colour it was made from kept inside. The look needs
+    /// that colour: how light a red or a blue comes out in grey is the colour
+    /// mixer's to say, and it says it before the grey. So everything here that
+    /// develops a stored negative reads it through this.
+    ///
+    /// Mapped rather than read, since what a black-and-white one is made of is
+    /// mostly the part this leaves out.
+    static func negative(at url: URL) throws -> Data {
+        MonochromeNegative.colour(in: try Data(contentsOf: url, options: .mappedIfSafe))
+    }
+
+    /// The negative developed and cropped to the same frame as the JPEG, with
     /// no look applied, at roughly the size asked for.
     ///
     /// `CIRAWFilter` can demosaic straight to a smaller image, so a viewer-sized
     /// preview never pays for a full-sensor development.
     static func developedImage(at url: URL,
                                profile: PositiveFilmProfile,
+                               aspect: FrameAspect,
                                maxPixelSize: CGFloat) -> CIImage? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        guard let data = try? negative(at: url) else { return nil }
         let properties = self.properties(of: data)
 
         var scale: Float = 1
@@ -109,29 +125,70 @@ enum RAWDeveloper {
                                            scale: scale) else {
             return nil
         }
-        return developed.centerSquareCropped()
+        return developed.centerCropped(to: aspect)
     }
 
     /// The negative as it stands — what the hold-to-peek gesture shows.
     static func previewImage(at url: URL,
                              profile: PositiveFilmProfile,
+                             aspect: FrameAspect,
                              maxPixelSize: CGFloat,
                              context: CIContext) -> UIImage? {
-        guard var square = developedImage(at: url, profile: profile, maxPixelSize: maxPixelSize) else {
+        guard var frame = developedImage(at: url, profile: profile, aspect: aspect,
+                                         maxPixelSize: maxPixelSize) else {
             return nil
         }
-        // The negative keeps its colour, but showing it beside a monochrome
-        // frame in colour would just be confusing.
+        // Developed from its colour, but a monochrome frame's negative is a
+        // monochrome one, and that is what this shows.
         if profile.blackAndWhite {
-            square = desaturated(square)
+            frame = desaturated(frame)
         }
-        guard let cgImage = context.createCGImage(square, from: square.extent) else { return nil }
+        guard let cgImage = context.createCGImage(frame, from: frame.extent) else { return nil }
         return UIImage(cgImage: cgImage)
     }
 
     /// Fully desaturated, for previewing a negative behind a monochrome look.
     static func desaturated(_ image: CIImage) -> CIImage {
         image.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
+    }
+
+    /// The preview inside a DNG with the colour taken out, for a negative that
+    /// has had its own taken out: the same size, and still three equal channels,
+    /// which is what the directory describing it says it has.
+    ///
+    /// Drawn by Core Graphics rather than Core Image, because negatives are
+    /// finished behind the shooting and the app may have left by then, when the
+    /// GPU is out of reach.
+    static func greyPreview(_ jpeg: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
+              let colour = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+              let grey = redrawn(colour, in: CGColorSpaceCreateDeviceGray(), alpha: .none),
+              let image = redrawn(grey, in: sRGB, alpha: .noneSkipLast) else {
+            return nil
+        }
+
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination), output.length > 0 else { return nil }
+        return output as Data
+    }
+
+    private static func redrawn(_ image: CGImage,
+                                in space: CGColorSpace,
+                                alpha: CGImageAlphaInfo) -> CGImage? {
+        guard let context = CGContext(data: nil,
+                                      width: image.width,
+                                      height: image.height,
+                                      bitsPerComponent: 8,
+                                      bytesPerRow: 0,
+                                      space: space,
+                                      bitmapInfo: alpha.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage()
     }
 
     /// The file's own metadata, which the derived JPEG carries forward.

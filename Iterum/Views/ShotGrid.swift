@@ -145,9 +145,9 @@ struct ShotGrid: View {
     }
 
     /// While picking, the title is also how to pick in bulk: tap it for the
-    /// whole wall, today's frames, or none. It sits where the count it
-    /// changes is already written, and a dropdown keeps the bar to the two
-    /// things that act on what is ticked.
+    /// whole wall, today's frames, a day's, the liked ones, the rest, or none.
+    /// It sits where the count it changes is already written, and a dropdown
+    /// keeps the bar to the two things that act on what is ticked.
     @ToolbarContentBuilder
     private var titleMenu: some ToolbarContent {
         if isSelecting {
@@ -172,6 +172,18 @@ struct ShotGrid: View {
                     }
 
                     Button {
+                        select { $0.isFavorite }
+                    } label: {
+                        Label("Select Liked", systemImage: "heart")
+                    }
+
+                    Button {
+                        select { !$0.isFavorite }
+                    } label: {
+                        Label("Select Not Liked", systemImage: "heart.slash")
+                    }
+
+                    Button {
                         selection = []
                     } label: {
                         Label("Deselect All", systemImage: "circle")
@@ -186,7 +198,7 @@ struct ShotGrid: View {
                     .foregroundStyle(.white)
                 }
                 .accessibilityLabel(title)
-                .accessibilityHint("Select all, today's, a date, or none")
+                .accessibilityHint("Select all, today's, a date, liked, not liked, or none")
             }
         }
     }
@@ -262,13 +274,18 @@ struct ShotGrid: View {
         return result
     }
 
-    /// Ticks exactly the frames taken on the day `date` falls in, in place of
-    /// whatever was ticked, and brings the first of them into view: a day
-    /// picked out of a list is a day you want to look at, and it may be a
-    /// long way down the wall.
+    /// Ticks exactly the frames taken on the day `date` falls in.
     private func select(day date: Date) {
         let calendar = Calendar.current
-        let picked = store.shots.filter { calendar.isDate($0.createdAt, inSameDayAs: date) }
+        select { calendar.isDate($0.createdAt, inSameDayAs: date) }
+    }
+
+    /// Ticks exactly the frames that pass, in place of whatever was ticked,
+    /// and brings the first of them into view: a day picked out of a list, or
+    /// the one frame somebody liked last month, is something you want to look
+    /// at, and it may be a long way down the wall.
+    private func select(where isPicked: (Shot) -> Bool) {
+        let picked = store.shots.filter(isPicked)
         selection = Set(picked.map(\.id))
         scrollTarget = picked.first?.id
     }

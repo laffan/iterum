@@ -41,7 +41,7 @@ struct SaveShotSheet: View {
                     Section {
                         Image(uiImage: image)
                             .resizable()
-                            .aspectRatio(1, contentMode: .fit)
+                            .aspectRatio(contentMode: .fit)
                             .frame(maxWidth: .infinity)
                             .listRowInsets(EdgeInsets())
                     }

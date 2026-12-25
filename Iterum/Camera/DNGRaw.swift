@@ -32,6 +32,8 @@
 //    · the noise profile says what adding the frames did to the noise, so a
 //      converter's noise reduction is set for the file it is actually given
 //
+//  A double exposure and a black-and-white negative go back in the same way.
+//
 
 import Foundation
 
@@ -296,10 +298,38 @@ struct DNGRaw {
         return image
     }
 
+    // MARK: - Colour
+
+    /// Which colour sits over each photosite of the repeating two-by-two, row
+    /// by row from the active area's corner: 0 red, 1 green, 2 blue. Nil for a
+    /// filter array that isn't an ordinary Bayer one.
+    var bayerPattern: [Int]? {
+        guard let pattern = image[33422].map({ file.integers($0) }), pattern.count == 4,
+              pattern.sorted() == [0, 1, 1, 2], pattern[0] == pattern[3] || pattern[1] == pattern[2],
+              image[33421].map({ file.integers($0) }) ?? [2, 2] == [2, 2],
+              image[50710].map({ file.integers($0) }) ?? [0, 1, 2] == [0, 1, 2],
+              image[50711].map({ file.integer($0, at: 0) }) ?? 1 == 1 else {
+            return nil
+        }
+        return pattern
+    }
+
+    /// What white came out as through each of the three filters in the light the
+    /// frame was taken in, which is the white balance the file opens with.
+    var asShotNeutral: [Double]? {
+        guard let entry = directories.lazy.compactMap({ $0[50728] }).first else { return nil }
+        let neutral = file.numbers(entry)
+        guard neutral.count == 3, neutral.allSatisfy({ $0.isFinite && $0 > 0 }) else { return nil }
+        return neutral
+    }
+
     // MARK: - Replacing
 
     /// The same DNG with `samples` — `width × height` of them, row by row —
     /// as its sensor image.
+    ///
+    /// `keepingOriginal` leaves the image that was there where it is, even when
+    /// the new one would fit in its place, so that the change can be undone.
     ///
     /// `exposureTime` replaces the EXIF exposure, in seconds; nil leaves it.
     ///
@@ -309,7 +339,8 @@ struct DNGRaw {
     /// noise grows with the light and the read noise with every frame.
     func replacingImage(with samples: [UInt16],
                         exposureTime: Double?,
-                        noise: (signal: Double, floor: Double)) throws -> Data {
+                        noise: (signal: Double, floor: Double),
+                        keepingOriginal: Bool = false) throws -> Data {
         guard samples.count == width * height else {
             throw Failure.unsupported("the merged image is the wrong size")
         }
@@ -322,7 +353,7 @@ struct DNGRaw {
 
         // Already uncompressed 16-bit, and every piece has room: the new
         // samples go where the old ones were.
-        let inPlace = compression == 1 && bitsPerSample == 16
+        let inPlace = !keepingOriginal && compression == 1 && bitsPerSample == 16
             && zip(byteCounts, sizes).allSatisfy { $0 >= $1 }
 
         var positions = offsets
@@ -487,6 +518,7 @@ struct TIFFFile {
     static let long: UInt16 = 4
     static let rational: UInt16 = 5
     static let double: UInt16 = 12
+    static let directoryPointer: UInt16 = 13
 
     private var storage: [UInt8]
     let isBigEndian: Bool
@@ -735,6 +767,95 @@ struct TIFFFile {
         for (index, byte) in bytes.prefix(entry.size).enumerated() {
             storage[entry.valuePosition + index] = byte
         }
+    }
+
+    /// Gives a directory values it had no entry for, or replaces the ones it had.
+    ///
+    /// A directory is a table with the next thing in the file hard up against its
+    /// end, so there is no room in it for another line. What there is room for is
+    /// a longer copy at the end of the file, which whatever pointed at the old one
+    /// — the header, the directory before it, or its parent's list of
+    /// sub-directories — is pointed at instead. Everything the entries themselves
+    /// point to stays where it is.
+    ///
+    /// Any `Directory` read before this describes the file as it was.
+    mutating func rewrite(_ directory: Directory, setting values: [(tag: UInt16, longs: [Int])]) throws {
+        guard directory.offset + 2 <= storage.count else { throw Failure.malformed }
+        let entryCount = Int(read16(directory.offset))
+        let end = directory.offset + 2 + entryCount * 12
+        guard end + 4 <= storage.count else { throw Failure.malformed }
+        for value in values.flatMap(\.longs) where !(0...0xFFFF_FFFF).contains(value) {
+            throw Failure.malformed
+        }
+
+        let pointers = try self.pointers(to: directory.offset)
+        guard !pointers.isEmpty else { throw Failure.malformed }
+
+        // Where each line of the new table comes from: a line of the old one,
+        // copied whole, or a value to be written. A reader may search the table
+        // rather than walk it, so its lines go in order of their tags.
+        enum Line { case kept(at: Int), added([Int]) }
+        let replaced = Set(values.map(\.tag))
+        var lines: [(tag: UInt16, line: Line)] = (0..<entryCount).compactMap { index in
+            let position = directory.offset + 2 + index * 12
+            let tag = read16(position)
+            return replaced.contains(tag) ? nil : (tag, .kept(at: position))
+        }
+        lines += values.map { ($0.tag, .added($0.longs)) }
+        lines.sort { $0.tag < $1.tag }
+        guard lines.count <= 0xFFFF else { throw Failure.malformed }
+
+        let next = read32(end)
+        let table = appendZeros(2 + lines.count * 12 + 4, alignment: 4)
+        write16(UInt16(lines.count), at: table)
+        for (index, line) in lines.enumerated() {
+            let position = table + 2 + index * 12
+            switch line.line {
+            case .kept(let old):
+                for byte in 0..<12 { storage[position + byte] = storage[old + byte] }
+            case .added(let longs):
+                write16(line.tag, at: position)
+                write16(TIFFFile.long, at: position + 2)
+                write32(UInt32(longs.count), at: position + 4)
+                var at = position + 8
+                if longs.count > 1 {
+                    at = appendZeros(longs.count * 4, alignment: 4)
+                    write32(UInt32(at), at: position + 8)
+                }
+                for (offset, value) in longs.enumerated() {
+                    write32(UInt32(value), at: at + offset * 4)
+                }
+            }
+        }
+        write32(next, at: table + 2 + lines.count * 12)
+
+        for pointer in pointers { write32(UInt32(table), at: pointer) }
+    }
+
+    /// Everywhere in the file that says a directory is at `offset`.
+    private func pointers(to offset: Int) throws -> [Int] {
+        var found: [Int] = []
+        if Int(read32(4)) == offset { found.append(4) }
+        for directory in try directories() {
+            let end = directory.offset + 2 + Int(read16(directory.offset)) * 12
+            if Int(read32(end)) == offset { found.append(end) }
+            if let children = directory[330],
+               children.type == TIFFFile.long || children.type == TIFFFile.directoryPointer {
+                for index in 0..<children.count where integer(children, at: index) == offset {
+                    found.append(children.valuePosition + index * 4)
+                }
+            }
+        }
+        return found
+    }
+
+    /// Bytes at the end of the file, returning where they start.
+    mutating func append(_ bytes: Data) -> Int {
+        let start = appendZeros(bytes.count, alignment: 4)
+        storage.withUnsafeMutableBytes { all in
+            all[start ..< start + bytes.count].copyBytes(from: bytes)
+        }
+        return start
     }
 
     /// Room at the end of the file, returning where it starts.

@@ -94,7 +94,7 @@ enum PhotoEncoder {
 
         var exif = properties[kCGImagePropertyExifDictionary as String] as? [String: Any] ?? [:]
         exif[kCGImagePropertyExifUserComment as String] = userComment(for: profile)
-        // The frame was cropped square after capture, so the recorded
+        // The frame was cropped after capture, so the recorded
         // dimensions no longer match.
         exif[kCGImagePropertyExifPixelXDimension as String] = Int(size.width)
         exif[kCGImagePropertyExifPixelYDimension as String] = Int(size.height)

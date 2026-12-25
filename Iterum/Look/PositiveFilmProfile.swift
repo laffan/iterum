@@ -208,7 +208,7 @@ struct PositiveFilmProfile: Codable, Equatable {
     // MARK: - Geometry
 
     /// Straighten, in degrees, −45...45. The frame is rotated and scaled up
-    /// just far enough that the square stays filled.
+    /// just far enough that the frame stays filled.
     var straighten: Float = 0
     /// Lightroom Transform Vertical, −100...100: converging verticals pulled
     /// upright, or pushed further apart.

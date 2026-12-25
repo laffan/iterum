@@ -568,7 +568,7 @@ struct DevelopPanel: View {
             .opacity(isMonochromeLocked ? 0.5 : 1)
 
             if isMonochromeLocked {
-                note("This frame was shot in black and white and stays that way. The colour is still in its DNG if you export it.")
+                note("This frame was shot in black and white and stays that way. The mixer still decides how light each colour comes out.")
             }
         }
     }
@@ -810,7 +810,7 @@ struct DevelopPanel: View {
                 slider("Horizontal", $look.profile.perspectiveHorizontal)
             }
 
-            note("The square is kept full: turning or tilting the frame scales it up just far enough that no corner shows an edge.")
+            note("The frame is kept full: turning or tilting the frame scales it up just far enough that no corner shows an edge.")
         }
     }
 
@@ -946,15 +946,24 @@ struct DevelopPanel: View {
         guard let negativeStatus else {
             return "The crop and the look are written for Camera Raw. Take a shot to see how much of it lands in the DNG itself."
         }
+        let landed: String
         switch (negativeStatus.croppedInFile, negativeStatus.settingsEmbedded) {
         case (true, true):
-            return "Last negative: square crop written into the DNG, settings embedded. Any converter sees the crop; Lightroom sees the look."
+            landed = "Last negative: crop written into the DNG, settings embedded. Any converter sees the crop; Lightroom sees the look."
         case (true, false):
-            return "Last negative: square crop written into the DNG, but the settings wouldn't embed — they're in the .xmp sidecar, which Lightroom often skips for DNG files."
+            landed = "Last negative: crop written into the DNG, but the settings wouldn't embed — they're in the .xmp sidecar, which Lightroom often skips for DNG files."
         case (false, true):
-            return "Last negative: crop and settings both embedded in the DNG. Lightroom sees both; Photos and Preview show the full frame."
+            landed = "Last negative: crop and settings both embedded in the DNG. Lightroom sees both; Photos and Preview show the full frame."
         case (false, false):
-            return "Last negative: iOS wouldn't rewrite the DNG, so crop and settings are only in the .xmp sidecar. Keep the two files together, and use Metadata ▸ Read Metadata from File in Lightroom Classic."
+            landed = "Last negative: the DNG couldn't be rewritten, so crop and settings are only in the .xmp sidecar. Keep the two files together, and use Metadata ▸ Read Metadata from File in Lightroom Classic."
+        }
+        switch negativeStatus.isMonochrome {
+        case true?:
+            return landed + " The sensor image is written in black and white."
+        case false?:
+            return landed + " The sensor image couldn't be written in black and white, so the DNG is in colour."
+        case nil:
+            return landed
         }
     }
 }
