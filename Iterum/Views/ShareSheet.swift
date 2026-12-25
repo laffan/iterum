@@ -6,8 +6,10 @@
 import SwiftUI
 import UIKit
 
-/// Hands one or more files — a photo, or a negative and its sidecar — to the
-/// system share sheet.
+/// Hands one or more files to the system share sheet.
+///
+/// All of one kind: an app that takes photographs may not be offered at all for
+/// a photograph with something else beside it.
 struct ShareSheet: UIViewControllerRepresentable {
 
     let urls: [URL]

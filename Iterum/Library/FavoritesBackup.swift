@@ -32,9 +32,8 @@ import Foundation
 // MARK: - What a frame is, in the folder
 
 /// The two things a frame is. The negative's sidecar is a third file but not a
-/// third thing: apart from the DNG it means nothing, which is why Share RAW
-/// sends the two together, so here it travels with the negative and goes
-/// missing with it.
+/// third thing: apart from the DNG it means nothing, so here it travels with
+/// the negative and goes missing with it.
 enum BackupKind: String, Codable {
     case jpeg
     case raw

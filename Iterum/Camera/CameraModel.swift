@@ -1949,7 +1949,7 @@ final class CameraModel: NSObject, ObservableObject {
         // Adobe keeps develop settings inside a DNG rather than beside it, so
         // embedding is what actually makes the look travel. The sidecar is
         // written either way as a fallback.
-        let embedded = RAWCropper.embedding(settings, into: cropped ?? data)
+        let embedded = try? DNGSettings.embedding(settings, into: cropped ?? data)
         var negative = embedded ?? cropped ?? data
 
         // Last, because the way back to the colour is written at the very end

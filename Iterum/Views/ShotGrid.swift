@@ -222,7 +222,11 @@ struct ShotGrid: View {
                         // on every redraw of the bar.
                         if selected.contains(where: { $0.rawFileName != nil }) {
                             Button {
-                                share = ShareItem(selected.flatMap { store.negativeURLs(for: $0) })
+                                let shots = selected
+                                Task { @MainActor in
+                                    let negatives = await store.negativesToShare(shots)
+                                    if !negatives.isEmpty { share = ShareItem(negatives) }
+                                }
                             } label: {
                                 Label("Share RAW", systemImage: "square.and.arrow.up.on.square")
                             }

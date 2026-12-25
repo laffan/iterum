@@ -195,11 +195,13 @@ struct FilmStrip: View {
                 }
 
                 // Only offered when the capture was RAW and the negative is
-                // still on disk. The sidecar goes with it — apart they mean
-                // nothing.
-                if !store.negativeURLs(for: shot).isEmpty {
+                // still on disk.
+                if store.rawURL(for: shot) != nil {
                     Button {
-                        onShare(store.negativeURLs(for: shot))
+                        Task { @MainActor in
+                            let negatives = await store.negativesToShare([shot])
+                            if !negatives.isEmpty { onShare(negatives) }
+                        }
                     } label: {
                         Label("Share RAW", systemImage: "square.and.arrow.up.on.square")
                     }

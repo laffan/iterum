@@ -51,8 +51,10 @@ resolution.
 | `Camera/LosslessJPEG.swift` | The lossless JPEG Apple writes a negative's tiles in |
 | `Camera/DoubleExposure.swift` | Two negatives on one frame, added the way film adds them |
 | `Camera/DNGCrop.swift` | The frame's shape, written into a DNG as its default crop |
+| `Camera/DNGSettings.swift` | The look, written inside a DNG where Adobe reads it |
 | `Camera/MonochromeNegative.swift` | A negative written in black and white, and the way back to its colour |
 | `Library/ShotStore.swift` | Every shot on disk |
+| `Library/NegativeExport.swift` | A negative as one file to send |
 | `Library/SnapshotStore.swift` | The frames the app leaves behind when it goes away |
 | `Views/FilmStrip.swift` | The app's own roll along the bottom edge |
 | `Views/ShotGrid.swift` | The same roll as a wall, and the frames picked off it |
@@ -198,8 +200,17 @@ is this app's own, so a negative opens close to the JPEG rather than identical
 to it — most of all for the newer tools: colour grading, the region curve,
 dehaze, texture, grain, the vignette and the perspective corrections.
 
-**Share RAW sends the DNG and its sidecar together.** Apart they mean nothing;
-Adobe finds the sidecar by matching base names in the same folder.
+**The same settings are written inside the DNG**, which is where Adobe keeps a
+DNG's own: `DNGSettings` puts the sidecar's packet in the tag TIFF has for one.
+That used to be asked of ImageIO, which may or may not author a DNG container.
+
+**Share RAW sends one file, the DNG.** It used to send the sidecar beside it. An
+app's share extension is offered, unless it says otherwise, only when it takes
+everything being shared, and Lightroom on a phone has no use for an `.xmp`: it
+reads the settings inside a DNG and no others. A negative stored before its look
+went inside has it put into a copy on the way out. The sidecar stays in the
+store, and goes with the DNG to the [backup
+folder](#backing-up-what-you-kept), where Adobe finds it by its matching name.
 
 The crop goes into the DNG itself, square or 4:5, by narrowing its
 `DefaultCropOrigin`/`DefaultCropSize`. That is the DNG format's own way of
@@ -215,11 +226,10 @@ One thing that costs: a converter that takes the default crop as the whole
 picture may not offer what is outside it, where a crop in the sidecar can be
 dragged back out.
 
-What the sidecar cannot do is reach a reader that doesn't look for one. Apple
-Photos and Preview don't read the look out of it, and Lightroom mobile expects
-settings embedded in the DNG rather than beside it. Lightroom Classic, Camera Raw,
-Bridge and Capture One all read it; in Classic, *Metadata ▸ Read Metadata from
-File* forces the issue if an import misses it.
+Neither reaches a reader that doesn't look. Apple Photos and Preview take no
+notice of Camera Raw's settings, wherever they are, and show the negative
+without the look. In Lightroom Classic, *Metadata ▸ Read Metadata from File*
+forces the issue if an import misses them.
 
 The rendering will be close but not identical to the JPEG — same slider values,
 but Adobe's demosaic, camera profile and slider implementations are their own. Only the graded JPEG goes to the camera
@@ -234,7 +244,7 @@ quickly; Delete on a thumbnail is how to reclaim it.**
 
 A frame shot in black and white has a black-and-white negative. **The sensor
 data itself is grey**, so the DNG opens without colour in a converter that never
-looks at the sidecar.
+looks at the settings.
 
 It is done the way a double exposure is: the photosites are read out of the DNG,
 worked on as numbers, and written back in place of the ones the file came with.
@@ -262,12 +272,12 @@ What it doesn't do:
 
 - **The mixer and Infrared don't reach the DNG.** They shape the JPEG's greys.
   The negative's are a plain conversion, and there are no colours left in it for
-  another app's mixer to weigh. The sidecar still carries the settings.
+  another app's mixer to weigh. The settings still travel with it.
 - **White balance tints it.** The grey is grey at the white balance the frame
-  was shot at. Moving it in a converter tints the frame, unless the sidecar,
-  which asks for greyscale, is read too.
+  was shot at. Moving it in a converter tints the frame, unless the look's own
+  settings, which ask for greyscale, are read too.
 - **Hard edges can keep a trace of colour**, a pixel wide, where a converter's
-  demosaic guesses between photosites. The sidecar's greyscale removes it.
+  demosaic guesses between photosites. The same greyscale setting removes it.
 - **A frame taken before this has a colour DNG**, and keeps it. **Capture
   Version** makes one that doesn't.
 

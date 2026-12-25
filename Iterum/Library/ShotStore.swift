@@ -76,10 +76,15 @@ final class ShotStore: ObservableObject {
         return fileManager.fileExists(atPath: url.path) ? url : nil
     }
 
-    /// Everything that has to travel together for a raw converter to read the
-    /// look: the negative first, then its sidecar.
-    func negativeURLs(for shot: Shot) -> [URL] {
-        [rawURL(for: shot), xmpURL(for: shot)].compactMap { $0 }
+    /// What Share RAW sends: one DNG for each frame that has a negative, with
+    /// its look inside it. See `NegativeExport`.
+    func negativesToShare(_ shots: [Shot]) async -> [URL] {
+        let negatives = shots.compactMap { shot in
+            rawURL(for: shot).map { NegativeExport.Negative(raw: $0, xmp: xmpURL(for: shot)) }
+        }
+        return await Task.detached(priority: .userInitiated) {
+            NegativeExport.files(for: negatives)
+        }.value
     }
 
     /// The look this shot was taken with. Prefers the sidecar and falls back to

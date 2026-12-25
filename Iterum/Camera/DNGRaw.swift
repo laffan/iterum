@@ -780,13 +780,27 @@ struct TIFFFile {
     ///
     /// Any `Directory` read before this describes the file as it was.
     mutating func rewrite(_ directory: Directory, setting values: [(tag: UInt16, longs: [Int])]) throws {
+        for value in values.flatMap(\.longs) where !(0...0xFFFF_FFFF).contains(value) {
+            throw Failure.malformed
+        }
+        try rewrite(directory, setting: values.map { ($0.tag, .longs($0.longs)) })
+    }
+
+    /// The same, for a value that is a run of bytes.
+    mutating func rewrite(_ directory: Directory, setting tag: UInt16, to bytes: Data) throws {
+        try rewrite(directory, setting: [(tag, .bytes(bytes))])
+    }
+
+    private enum Value {
+        case longs([Int])
+        case bytes(Data)
+    }
+
+    private mutating func rewrite(_ directory: Directory, setting values: [(tag: UInt16, value: Value)]) throws {
         guard directory.offset + 2 <= storage.count else { throw Failure.malformed }
         let entryCount = Int(read16(directory.offset))
         let end = directory.offset + 2 + entryCount * 12
         guard end + 4 <= storage.count else { throw Failure.malformed }
-        for value in values.flatMap(\.longs) where !(0...0xFFFF_FFFF).contains(value) {
-            throw Failure.malformed
-        }
 
         let pointers = try self.pointers(to: directory.offset)
         guard !pointers.isEmpty else { throw Failure.malformed }
@@ -794,14 +808,14 @@ struct TIFFFile {
         // Where each line of the new table comes from: a line of the old one,
         // copied whole, or a value to be written. A reader may search the table
         // rather than walk it, so its lines go in order of their tags.
-        enum Line { case kept(at: Int), added([Int]) }
+        enum Line { case kept(at: Int), added(Value) }
         let replaced = Set(values.map(\.tag))
         var lines: [(tag: UInt16, line: Line)] = (0..<entryCount).compactMap { index in
             let position = directory.offset + 2 + index * 12
             let tag = read16(position)
             return replaced.contains(tag) ? nil : (tag, .kept(at: position))
         }
-        lines += values.map { ($0.tag, .added($0.longs)) }
+        lines += values.map { ($0.tag, .added($0.value)) }
         lines.sort { $0.tag < $1.tag }
         guard lines.count <= 0xFFFF else { throw Failure.malformed }
 
@@ -813,7 +827,7 @@ struct TIFFFile {
             switch line.line {
             case .kept(let old):
                 for byte in 0..<12 { storage[position + byte] = storage[old + byte] }
-            case .added(let longs):
+            case .added(.longs(let longs)):
                 write16(line.tag, at: position)
                 write16(TIFFFile.long, at: position + 2)
                 write32(UInt32(longs.count), at: position + 4)
@@ -824,6 +838,16 @@ struct TIFFFile {
                 }
                 for (offset, value) in longs.enumerated() {
                     write32(UInt32(value), at: at + offset * 4)
+                }
+            case .added(.bytes(let bytes)):
+                write16(line.tag, at: position)
+                write16(TIFFFile.byte, at: position + 2)
+                write32(UInt32(bytes.count), at: position + 4)
+                // Four or fewer sit in the line itself.
+                if bytes.count > 4 {
+                    write32(UInt32(append(bytes)), at: position + 8)
+                } else {
+                    for (offset, byte) in bytes.enumerated() { storage[position + 8 + offset] = byte }
                 }
             }
         }
