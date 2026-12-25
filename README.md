@@ -82,8 +82,6 @@ resolution.
 | `Views/PreviewRenderer.swift` | Draws graded frames into Metal |
 | `Views/HardwareShutter.swift` | The volume buttons, on the same shutter the finger has |
 | `LaunchRoute.swift` | The one URL the app answers to, and what it means |
-| `Views/StreetPad.swift` | The Phone app's keypad, with a camera behind it |
-| `Camera/StreetPadSession.swift` | What a dialled number means, the run of frames it starts, and the level guide |
 
 ## Which way up
 
@@ -109,8 +107,8 @@ upside-down keep the last turn. Gestures inside the block are answered in the
 block's own turned coordinates, so a drag along the roll is a drag along the
 roll whichever way it lies on the screen; the panel's handle, which measures on
 the screen because it is carried by what it resizes, turns its reading back
-into the block's. The sheets over the camera, the context menus, the keyboard
-and StreetPad stay portrait.
+into the block's. The sheets over the camera, the context menus and the keyboard
+stay portrait.
 
 **The photograph is not pinned.** The photo output's rotation is read at the
 moment the shutter is pressed, off gravity rather than off the interface, so a
@@ -329,8 +327,8 @@ roll is where photographs appear, so it is where one that hasn't yet is shown.
 The wall, the viewer and a swipe along the roll find a frame once it has landed
 and not before.
 
-**Only the shutter goes through it** — the ring, either volume button, and
-StreetPad, in long and double exposures as well as single frames. A double
+**Only the shutter goes through it** — the ring and either volume
+button, in long and double exposures as well as single frames. A double
 exposure arrives as two negatives, added together when its turn comes; a long
 exposure has its place in the roll kept from the moment its last frame is
 taken, and is filled once its frames are added up. The **JPG** button's frames
@@ -542,8 +540,7 @@ embedded preview rather than by developing it shows one frame.
 **Hold the camera still.** The frames are added where they fall, with nothing
 aligned, so this is for a tripod or a wall. Pressing the shutter shakes a phone
 on a tripod, and the first frame opens almost at once. A volume button shakes it
-less, and StreetPad's lead-in is a self-timer: `1#0#3` is one long exposure,
-three seconds after the call button.
+less.
 
 **Make daylight slow.** In bright light the meter's frames are short, and the
 run still lasts the time on the dial but only collects light while a frame is
@@ -551,7 +548,7 @@ open. Water in sunlight comes out as an average of a few hundred moments rather
 than as a smear. A neutral-density filter is the only thing that makes daylight
 take a second, and there isn't one in software.
 
-**Anything but the shutter.** The ring, either volume button and StreetPad take
+**Anything but the shutter.** The ring and either volume button take
 long exposures. The **JPG** button and the develop panel's **CAPTURE** stay
 single frames: the first is for being quick, and the second is made while you
 wait.
@@ -622,7 +619,7 @@ The first exposure waits in memory rather than on disk. It is one negative, and
 the moments between two exposures are spent in the app with the camera up; if
 iOS ends the app in between, the first exposure goes with it.
 
-The ring, either volume button and StreetPad take double exposures, in pairs.
+The ring and either volume button take double exposures, in pairs.
 The **JPG** button and the develop panel's **CAPTURE** stay single frames. A
 first exposure waiting for its second goes on waiting through a JPG.
 
@@ -1871,9 +1868,8 @@ look, so the stated intent wins. See the comment in `PositiveFilmProfile.swift`.
 Iterum takes photographs silently, everywhere iOS lets it — which, since iOS 18,
 is everywhere except the places whose law requires the sound. The shutter
 already knocks and the frame already blinks, which is two ways of telling the
-one person who needs telling; the sound tells everybody else, and a camera
-that announces itself to a whole street is the opposite of what StreetPad is
-for. `AVCapturePhotoOutput.isShutterSoundSuppressionSupported` says whether
+one person who needs telling; the sound only tells everybody else.
+`AVCapturePhotoOutput.isShutterSoundSuppressionSupported` says whether
 this is one of those places, and where it is false the sound plays as before:
 asking anyway would throw. Before iOS 18 there is no asking, and the sound
 plays.
@@ -1931,10 +1927,6 @@ is a screen you are reading, not one you are shooting from. Disarmed, the
 interaction leaves the press alone and the volume goes back to being the
 volume.
 
-**StreetPad keeps them.** It is a screen over the camera, but one to shoot from:
-the keypad is a disguise, and a press on the side of a phone somebody is
-apparently about to call from is the least conspicuous shutter there is.
-
 There is no SwiftUI question for *is a sheet over me*, so that second half is
 the sum of the flags that raise one: a list `CameraView` has to add to when it
 grows a screen. That is the price of buttons that are never deaf and never
@@ -1968,7 +1960,7 @@ What the app was left in the middle of last time has nothing to do with it: a
 negative under the sliders, the favourites open, an exposure pinned five stops
 out, a look three sliders from the one it ships with. So arriving this way puts
 all of it back — capture screen, auto exposure, the wide lens, the built-in
-profile, both exposures at zero, StreetPad put away — and a camera reached in a
+profile, both exposures at zero — and a camera reached in a
 hurry is the camera you learned rather than the one you left. Two things stay,
 black and white and the 4:5 frame. Both survive a relaunch anyway, and neither
 is something anybody is in the middle of: they are how somebody shoots. Opening the app any other way is
@@ -2001,154 +1993,6 @@ nothing else. Everything else in its Info.plist is generated from build
 settings, which can say a string but not an array of dictionaries; a file and
 the generated keys merge into one plist, which is the arrangement the widget's
 own already had.
-
-## StreetPad
-
-A camera that looks like somebody dialling.
-
-Street photography goes wrong the moment the subject sees a camera, and a phone
-held up with a viewfinder on it is a camera. A phone held up with the Phone
-app's keypad on it is somebody about to make a call. So StreetPad covers the
-whole app with a working copy of that keypad — iOS 26's, in its Unified layout
-— and takes photographs from behind it.
-
-**Three taps on the empty space just under the frame's lower right corner**
-open it. Unmarked, since a button labelled *pretend to be the Phone app* would
-give the game away. It answers only over the live camera: a saved frame and the
-develop panel both put a label in that corner, and neither is where a
-photograph is about to be taken from. While neither exposure row is open the
-target reaches down into the room they hold, so it is a corner rather than a
-strip; with one open it keeps to the line under the frame and leaves the row's
-stops alone.
-
-The status bar and the home indicator come back while it is up, because the
-Phone app has both. It is dark, like the rest of Iterum — the app is dark-only,
-and the Phone app in dark mode is the Phone app.
-
-### The number is the session
-
-The keys work as keys: each digit lands in the number on touch-down and plays
-the keypad's own tone, which the silent switch silences the way it silences
-the Phone app's. Holding zero types a plus; holding delete deletes on its own,
-one digit and then quickly. And what is dialled is three numbers split by pound
-signs, which the line under the number spells out — **Shots#Interval#Prep**,
-where the Phone app would offer Add Number:
-
-| | |
-| --- | --- |
-| **Shots** | how many photographs |
-| **Interval** | seconds from one to the next |
-| **Prep** | seconds from the call button to the first |
-
-So `3#10#3` is three frames ten seconds apart, the first one three seconds
-after the call — taken at 3, 13 and 23 seconds. The last two can be left off
-and mean zero: `5` is five frames as fast as the camera can take them, starting
-now. An interval shorter than the camera can manage means the next frame waits
-rather than being dropped — for the last to come off the sensor, or, with ten
-already waiting to be developed, for the buffer to have room (see [The shutter
-waits for the sensor, not the darkroom](#the-shutter-waits-for-the-sensor-not-the-darkroom)).
-Anything else — a star, a plus, a fourth field — isn't a session, and the call
-button says so with a knock.
-
-**The green call button starts it, and pressing it again ends it.** It turns
-red with the handset down while a session runs, the way the button that ends a
-call is. Each frame is taken by the same capture the shutter runs, so it is the
-same look, the same file and the same place in the roll. Auto-lock is held off
-for the length of a session, since a locked phone has no camera.
-
-### It talks in the earpiece
-
-A session says what it is doing in sound, quietly, through the earpiece — the
-speaker at the top of the phone, which a phone held as if for a call has
-nearest the ear, and which is quiet enough that nobody else hears it. With
-headphones in, it goes to them instead.
-
-| | |
-| --- | --- |
-| **Tick** | a dry click for each second of the prep, starting at the press of the call button |
-| **Thud** | as each frame is taken, the run's or a volume button's |
-| **Clicks** | the level guide, below |
-
-The sounds are made in code and played at a fraction of full volume on top of a
-speaker that is already quiet. The tick is a struck sine left to die away. The
-thud is a struck tone falling from 150 Hz to 55 over a tenth of a second with a
-little noise at its front; the earpiece barely plays below a couple of hundred
-hertz, so an octave above rides along to carry it. The level guide's click is a
-few milliseconds of noise and nothing else. Set the volume before opening
-StreetPad: while it is up the volume buttons are the shutter, so they can't
-turn it up.
-
-It was haptics before, and haptics turned out not to come through on every
-phone while the camera is running. The knocks are still tried alongside — a
-start, each frame, an end — for the phones that deliver them.
-
-The earpiece can only be reached from an audio session that is able to record,
-so for the length of a session the app's audio session is *play and record*.
-Nothing is recorded and no input is ever opened, but iOS may ask once for the
-microphone because of it, and the reason Iterum gives says exactly that. Other
-audio keeps playing alongside.
-
-**The number stays.** Running the same session again is one press, and it is
-kept across closing StreetPad and closing the app. With nothing dialled, the
-call button brings back the last number that started a session, as the Phone
-app brings back the last number called; pressing it again calls it.
-
-### Calls and Contacts hold it level
-
-Calls and Contacts switch the level guide onto one axis or the other — one at a
-time, since switching either on switches the other off. A small blue dot on the
-icon carries the axis while it is on:
-
-| | Axis | Holds |
-| --- | --- | --- |
-| **Calls** | Z, straight through the screen | the horizon — turning about it tilts a skyline |
-| **Contacts** | X, across the phone | pointing straight out — turning about it tips the camera up at a building or down at the pavement, and leans its verticals |
-
-During a session the earpiece clicks like a Geiger counter: very quiet taps at
-random, sparse far from upright and quickening as the phone comes round to it —
-about one and a half a second at twenty degrees off and beyond, about
-twenty-five a second just short of it. **Within half a degree it goes quiet.**
-The rate climbs on a logarithmic scale of the error, so the last couple of
-degrees, where the aiming actually happens, get most of the change. Silence is
-what to aim for, and the rush just before it is how you know you are nearly
-there. It says how far and not which way. Each click is also a light tap, for
-phones whose haptics come through.
-
-The reading is gravity as Core Motion fuses it from the gyroscope and the
-accelerometer — the gyroscope is what keeps it steady while the phone is being
-carried, where the accelerometer alone would read every step as a tilt. The
-horizon is measured from the nearest quarter turn rather than from portrait
-alone, because the photograph is turned upright by quarter turns when it is
-taken (see [Which way up](#which-way-up)): a phone held level on its side takes
-a level photograph too. A phone lying flat has no horizon to read, so with the
-horizon on it measures what is actually wrong instead — which way the phone is
-facing. Neither runs outside a session: the motion hardware costs power, and a
-phone clicking in a pocket while nothing is being taken is a phone being
-annoying.
-
-### Search closes it
-
-Search, in its circle at the lower right, closes StreetPad, and a session still
-running ends with it. The app leaving ends one too — the camera stops when it
-goes — but leaves the keypad up, with the number on it, for coming back to.
-
-**The volume buttons take a frame at any point while it is up** — with no
-session going, during the prep, or between a session's frames — and answer
-with the thud. A press that lands while the last frame is still coming off the
-sensor, or while the buffer is full, waits rather than being dropped, and a
-session's schedule doesn't move for it: its next frame waits the same way if
-the shutter is still busy when it falls due. See also
-[The volume buttons](#the-volume-buttons).
-
-### The keypad itself
-
-The keypad's measurements are the iOS keypad's, scaled from an iPhone at 393
-points across, and they live together in `PadMetrics` at the foot of
-`StreetPad.swift` so they can be held up against the real thing and nudged. Its
-discs, its tab bar and its search circle are Liquid Glass when Iterum is built
-with the iOS 26 SDK and run on iOS 26, which is what the Phone app's keypad has
-worn since 26.1; built with an older SDK, or run on an older system, they are
-the dark grey discs and dark material every keypad before it had.
 
 ## Deliberately not here
 
