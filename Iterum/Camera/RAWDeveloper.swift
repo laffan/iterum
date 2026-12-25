@@ -22,8 +22,12 @@
 //  What stays negotiable is the global tone curve, which is a rendering
 //  intent rather than processing — see `PositiveFilmProfile.rawBoost`.
 //
+//  And what goes on after it is the frame's own: the move that makes it as
+//  bright as the viewfinder was when it was taken — see `PreviewMatch`.
+//
 
 import CoreImage
+import CoreImage.CIFilterBuiltins
 import Foundation
 import ImageIO
 import UIKit
@@ -45,8 +49,12 @@ enum RAWDeveloper {
 
     /// Demosaics `dngData` with Apple's processing disabled and returns the
     /// image in the context's working space, upright.
+    ///
+    /// `match` is what the shot was given to look like its viewfinder. Nil for
+    /// a frame that has none, which is developed where Core Image starts it.
     static func develop(dngData: Data,
                         profile: PositiveFilmProfile,
+                        match: PreviewMatch?,
                         orientation: CGImagePropertyOrientation?,
                         scale: Float = 1) throws -> CIImage {
         guard let filter = CIRAWFilter(imageData: dngData, identifierHint: nil) else {
@@ -73,6 +81,12 @@ enum RAWDeveloper {
         filter.boostAmount = profile.rawBoostAmount
         filter.boostShadowAmount = 0
 
+        // Here rather than on the finished image, so that it comes off before
+        // the pipeline clips.
+        if let match {
+            filter.exposure = match.exposure
+        }
+
         if let orientation {
             filter.orientation = orientation
         }
@@ -84,7 +98,108 @@ enum RAWDeveloper {
         }
 
         guard let image = filter.outputImage else { throw DevelopError.undecodable }
-        return image
+        return match.map { toned(image, by: $0) } ?? image
+    }
+
+    // MARK: - Matching the viewfinder
+
+    /// The other half of a match: its tone curve.
+    ///
+    /// On each channel by itself, which is what gives colours in the shadows
+    /// the weight they have in the viewfinder. Sampled evenly in display levels
+    /// rather than in light, so the shadows get their share of the samples.
+    private static func toned(_ image: CIImage, by match: PreviewMatch) -> CIImage {
+        guard match.curve > 0, let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return image }
+
+        let samples = 1024
+        var values = [Float]()
+        values.reserveCapacity(samples * 3)
+        for index in 0..<samples {
+            let light = PreviewMatch.decoded(Float(index) / Float(samples - 1))
+            let level = PreviewMatch.encoded(PreviewMatch.toned(light, curve: match.curve))
+            values.append(contentsOf: [level, level, level])
+        }
+
+        let curve = CIFilter.colorCurves()
+        curve.inputImage = image
+        curve.curvesData = values.withUnsafeBufferPointer { Data(buffer: $0) }
+        curve.curvesDomain = CIVector(x: 0, y: 1)
+        curve.colorSpace = sRGB
+        return curve.outputImage ?? image
+    }
+
+    /// What `dngData` has to be given to come out as bright as `preview`.
+    ///
+    /// Found by developing it, small, the way it is going to be developed, so
+    /// whatever Core Image does to this phone's files is in the measurement
+    /// rather than assumed. Twice: once as it comes, and once at the exposure
+    /// that found, by which time what had been clipped can be seen.
+    ///
+    /// Reaches for the GPU, like the development it is part of.
+    static func match(_ dngData: Data,
+                      to preview: ToneLevels,
+                      profile: PositiveFilmProfile,
+                      aspect: FrameAspect,
+                      context: CIContext) -> PreviewMatch? {
+        func levels(at exposure: Float) -> ToneLevels? {
+            let trial = PreviewMatch(exposure: exposure, curve: 0, cameraRawExposure: nil)
+            guard let developed = try? develop(dngData: dngData,
+                                               profile: profile,
+                                               match: trial,
+                                               orientation: nil,
+                                               scale: 0.125) else { return nil }
+            return self.levels(of: developed.centerCropped(to: aspect), context: context)
+        }
+
+        guard let asItComes = levels(at: 0) else { return nil }
+        let rough = PreviewMatch.fitting(asItComes, to: preview)
+        guard let exposed = levels(at: rough.exposure) else { return nil }
+
+        var match = PreviewMatch.fitting(exposed, to: preview)
+        let range = PreviewMatch.exposureRange
+        match.exposure = min(max(rough.exposure + match.exposure, range.lowerBound), range.upperBound)
+        match.cameraRawExposure = ToneLevels(sensor: dngData, aspect: aspect).map {
+            PreviewMatch.cameraRawExposure(from: $0, to: preview)
+        }
+        return match
+    }
+
+    /// How bright an image is, read off a small copy of it.
+    static func levels(of image: CIImage, context: CIContext) -> ToneLevels? {
+        let extent = image.extent
+        guard !extent.isEmpty, !extent.isInfinite,
+              let linear = CGColorSpace(name: CGColorSpace.linearSRGB) else { return nil }
+
+        var small = image
+        let scale = 128 / min(extent.width, extent.height)
+        if scale < 1 {
+            small = image.applyingFilter("CILanczosScaleTransform",
+                                         parameters: [kCIInputScaleKey: scale,
+                                                      kCIInputAspectRatioKey: 1])
+        }
+
+        let bounds = small.extent.integral
+        let width = Int(bounds.width)
+        let height = Int(bounds.height)
+        guard width > 0, height > 0 else { return nil }
+
+        var pixels = [Float](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            guard let base = buffer.baseAddress else { return }
+            context.render(small,
+                           toBitmap: base,
+                           rowBytes: width * 4 * MemoryLayout<Float>.size,
+                           bounds: bounds,
+                           format: .RGBAf,
+                           colorSpace: linear)
+        }
+
+        // The rim of a scaled image is part transparent, and reads as dark.
+        let luminance = stride(from: 0, to: pixels.count, by: 4).compactMap { at -> Float? in
+            guard pixels[at + 3] > 0.99 else { return nil }
+            return pixels[at] * 0.2126 + pixels[at + 1] * 0.7152 + pixels[at + 2] * 0.0722
+        }
+        return ToneLevels(luminance: luminance)
     }
 
     /// A negative out of the store, in colour.
@@ -108,6 +223,7 @@ enum RAWDeveloper {
     /// preview never pays for a full-sensor development.
     static func developedImage(at url: URL,
                                profile: PositiveFilmProfile,
+                               match: PreviewMatch?,
                                aspect: FrameAspect,
                                maxPixelSize: CGFloat) -> CIImage? {
         guard let data = try? negative(at: url) else { return nil }
@@ -121,6 +237,7 @@ enum RAWDeveloper {
 
         guard let developed = try? develop(dngData: data,
                                            profile: profile,
+                                           match: match,
                                            orientation: orientation(from: properties),
                                            scale: scale) else {
             return nil
@@ -131,10 +248,11 @@ enum RAWDeveloper {
     /// The negative as it stands — what the hold-to-peek gesture shows.
     static func previewImage(at url: URL,
                              profile: PositiveFilmProfile,
+                             match: PreviewMatch?,
                              aspect: FrameAspect,
                              maxPixelSize: CGFloat,
                              context: CIContext) -> UIImage? {
-        guard var frame = developedImage(at: url, profile: profile, aspect: aspect,
+        guard var frame = developedImage(at: url, profile: profile, match: match, aspect: aspect,
                                          maxPixelSize: maxPixelSize) else {
             return nil
         }

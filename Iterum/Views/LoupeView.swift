@@ -41,6 +41,8 @@ struct LoupeSource: Equatable {
     var profile: PositiveFilmProfile
     /// The shape it was framed in, which its negative is cropped to.
     var aspect: FrameAspect
+    /// What its negative is given to come out as bright as the viewfinder was.
+    var match: PreviewMatch?
     /// True while the sliders are open, where the graded side is made rather
     /// than read: the JPEG on disk is the frame as it was taken, and what is
     /// being looked at there is the frame as it is being developed.
@@ -235,6 +237,7 @@ struct LoupeView: View {
             if wantsRAW, let rawURL = source.rawURL {
                 return RAWDeveloper.previewImage(at: rawURL,
                                                  profile: profile,
+                                                 match: source.match,
                                                  aspect: source.aspect,
                                                  maxPixelSize: pixels,
                                                  context: context)
@@ -253,6 +256,7 @@ struct LoupeView: View {
             guard let rawURL = source.rawURL,
                   let developed = RAWDeveloper.developedImage(at: rawURL,
                                                               profile: profile,
+                                                              match: source.match,
                                                               aspect: source.aspect,
                                                               maxPixelSize: pixels) else {
                 return ShotStore.image(at: source.jpegURL, maxPixelSize: pixels)

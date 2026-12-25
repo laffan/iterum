@@ -490,6 +490,7 @@ struct CameraView: View {
                            // deliberately does not.
                            profile: shot.profile,
                            aspect: shot.aspect,
+                           match: shot.match,
                            isDeveloping: viewing == nil && camera.versionSource != nil)
     }
 
@@ -2109,10 +2110,12 @@ private struct ShotView: View {
             let pixels = edge * 3
             let profile = shot.profile
             let aspect = shot.aspect
+            let match = shot.match
             let id = shot.id
             let developed = await Task.detached(priority: .utility) {
                 RAWDeveloper.previewImage(at: rawURL,
                                           profile: profile,
+                                          match: match,
                                           aspect: aspect,
                                           maxPixelSize: pixels,
                                           context: CIContext(options: [.cacheIntermediates: false]))

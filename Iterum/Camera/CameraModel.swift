@@ -361,6 +361,10 @@ final class CameraModel: NSObject, ObservableObject {
     /// `aspect` for the capture queue, which crops every frame to it and must
     /// not touch main-thread published state. Guarded by the same lock.
     private var liveAspect: FrameAspect = .square
+    /// The frame in the viewfinder before the look, which is what a negative is
+    /// developed to be as bright as. The renderer is holding the same buffer
+    /// for as long as it is on screen. Guarded by the same lock.
+    private var liveFrame: CIImage?
 
     private var videoDevice: AVCaptureDevice?
     private var videoInput: AVCaptureDeviceInput?
@@ -422,6 +426,11 @@ final class CameraModel: NSObject, ObservableObject {
     /// The shape it was framed in, likewise: the toggle is free again before
     /// the frame is in.
     private var capturedAspect: FrameAspect = .square
+
+    /// The viewfinder as it stood at the press, likewise, and let go of as soon
+    /// as it has been read: it is one of the camera's own buffers. Nil for a
+    /// frame that isn't matched to it.
+    private var capturedPreview: CIImage?
 
     private let stillContext = CIContext(options: [.cacheIntermediates: false])
     /// The buffer's own, asking for a lower priority than the preview's renders
@@ -486,6 +495,7 @@ final class CameraModel: NSObject, ObservableObject {
         sessionQueue.async { [weak self] in
             guard let self, self.session.isRunning else { return }
             self.session.stopRunning()
+            self.clearLiveFrame()
         }
         renderer.clear()
     }
@@ -1262,6 +1272,7 @@ final class CameraModel: NSObject, ObservableObject {
             self.applyRotation()
             self.bindRotationCoordinator(to: device)
             self.session.commitConfiguration()
+            self.clearLiveFrame()
 
             self.resolveRAWSupport()
             self.discoverLenses()
@@ -1355,6 +1366,9 @@ final class CameraModel: NSObject, ObservableObject {
         capturedAspect = aspect
         capturedProfile = look.profile
         capturedAt = Date()
+        // Not half of a double exposure: each of those is a stop under what the
+        // two add up to, so neither viewfinder shows the photograph.
+        capturedPreview = doubleStage == nil ? currentLiveFrame : nil
 
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         flashShutter()
@@ -1425,6 +1439,8 @@ final class CameraModel: NSObject, ObservableObject {
         capturedAspect = aspect
         capturedProfile = look.profile
         capturedAt = Date()
+        // Apple's own frame, which is the viewfinder's already.
+        capturedPreview = nil
 
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         flashShutter()
@@ -1827,11 +1843,13 @@ final class CameraModel: NSObject, ObservableObject {
     private func developSource(at url: URL) {
         let profile = look.profile
         let aspect = versionSource?.aspect ?? .square
+        let match = versionSource?.match
         let edge = previewEdge
 
         developQueue.async { [weak self] in
             let developed = RAWDeveloper.developedImage(at: url,
                                                         profile: profile,
+                                                        match: match,
                                                         aspect: aspect,
                                                         maxPixelSize: edge)
             DispatchQueue.main.async {
@@ -1897,6 +1915,7 @@ final class CameraModel: NSObject, ObservableObject {
                 let upright = try RAWDeveloper.develop(
                     dngData: data,
                     profile: profile,
+                    match: shot.match,
                     orientation: RAWDeveloper.orientation(from: properties)
                 )
                 let graded = self.look.finalFilter(for: profile)
@@ -1907,14 +1926,16 @@ final class CameraModel: NSObject, ObservableObject {
                                                  sourceMetadata: properties,
                                                  context: self.stillContext)
 
-                let negative = self.prepareNegative(data, profile: profile, aspect: shot.aspect)
+                let negative = self.prepareNegative(data, profile: profile, aspect: shot.aspect,
+                                                    match: shot.match)
 
                 let version = try self.store.add(imageData: jpeg,
                                                  rawData: negative.data,
                                                  xmp: negative.xmp,
                                                  origin: .develop,
                                                  profile: profile,
-                                                 aspect: shot.aspect)
+                                                 aspect: shot.aspect,
+                                                 match: shot.match)
                 let identifier = try await self.library.save(jpeg)
                 self.store.setAssetIdentifier(identifier, for: version)
 
@@ -1936,14 +1957,15 @@ final class CameraModel: NSObject, ObservableObject {
     /// from.
     private func prepareNegative(_ data: Data,
                                  profile: PositiveFilmProfile,
-                                 aspect: FrameAspect) -> (data: Data, xmp: String) {
+                                 aspect: FrameAspect,
+                                 match: PreviewMatch?) -> (data: Data, xmp: String) {
         // Crop the file itself first — that narrows its default-crop rectangle
         // without moving a pixel, and holds in every converter. If the file
         // can't be written into, the same rectangle travels in the XMP instead.
         // Only ever one of the two, or the frame would be cropped twice.
         let cropped = try? DNGCrop.cropped(data, to: aspect)
         let cropInXMP = cropped == nil ? RAWCropper.cropFractions(data, aspect: aspect) : .whole
-        let settings = CameraRawSidecar.xmp(for: profile, crop: cropInXMP)
+        let settings = CameraRawSidecar.xmp(for: profile, match: match, crop: cropInXMP)
 
         // Adobe keeps develop settings inside a DNG rather than beside it, so
         // embedding is what actually makes the look travel. The sidecar is
@@ -2104,6 +2126,22 @@ final class CameraModel: NSObject, ObservableObject {
         return isVersioning
     }
 
+    /// The viewfinder's latest frame without the look, or nil when there isn't
+    /// one: a negative is on screen in its place, or the camera has only just
+    /// started, or started looking through another lens.
+    private var currentLiveFrame: CIImage? {
+        guard !isShowingVersion else { return nil }
+        frameLock.lock()
+        defer { frameLock.unlock() }
+        return liveFrame
+    }
+
+    private func clearLiveFrame() {
+        frameLock.lock()
+        liveFrame = nil
+        frameLock.unlock()
+    }
+
     private func setState(_ newState: State) {
         DispatchQueue.main.async { [weak self] in
             self?.state = newState
@@ -2170,19 +2208,28 @@ final class CameraModel: NSObject, ObservableObject {
     /// Develops, crops, grades and encodes a frame off the sensor: the half of
     /// a capture that reaches for the GPU. Shared by a capture made while you
     /// wait and one the buffer develops later, so the two are the same file.
+    ///
+    /// `preview` is how bright the viewfinder was, for a RAW frame that is to
+    /// come out as bright as it; what that took comes back with the JPEG.
     private func renderJPEG(from data: Data,
                             isRAW: Bool,
                             metadata: [String: Any],
                             profile: PositiveFilmProfile,
                             aspect: FrameAspect,
-                            context: CIContext) throws -> Data {
+                            preview: ToneLevels?,
+                            context: CIContext) throws -> CaptureBuffer.Developed {
         // A RAW capture is demosaiced here rather than by Apple, so the look
         // lands on sensor data instead of on their finished JPEG.
         let upright: CIImage
+        var match: PreviewMatch?
         if isRAW {
+            match = preview.flatMap {
+                RAWDeveloper.match(data, to: $0, profile: profile, aspect: aspect, context: context)
+            }
             upright = try RAWDeveloper.develop(
                 dngData: data,
                 profile: profile,
+                match: match,
                 orientation: RAWDeveloper.orientation(from: metadata)
             )
         } else {
@@ -2199,17 +2246,18 @@ final class CameraModel: NSObject, ObservableObject {
         let graded = look.finalFilter(for: profile)
             .apply(to: upright.centerCropped(to: aspect))
 
-        return try PhotoEncoder.jpeg(from: graded,
-                                     profile: profile,
-                                     sourceMetadata: metadata,
-                                     context: context)
+        let jpeg = try PhotoEncoder.jpeg(from: graded,
+                                         profile: profile,
+                                         sourceMetadata: metadata,
+                                         context: context)
+        return CaptureBuffer.Developed(jpeg: jpeg, match: match)
     }
 
     /// The other half: crops the negative and records the shot. Files only.
     ///
     /// The negative is kept in the app's store, where the strip can share it.
     /// Only the graded frame goes to the camera roll.
-    private func fileShot(jpeg: Data,
+    private func fileShot(_ developed: CaptureBuffer.Developed,
                           negative data: Data,
                           isRAW: Bool,
                           profile: PositiveFilmProfile,
@@ -2221,19 +2269,21 @@ final class CameraModel: NSObject, ObservableObject {
         var xmp: String?
 
         if isRAW {
-            let prepared = prepareNegative(data, profile: profile, aspect: aspect)
+            let prepared = prepareNegative(data, profile: profile, aspect: aspect,
+                                           match: developed.match)
             negative = prepared.data
             xmp = prepared.xmp
         }
 
         return try store.add(id: id,
                              createdAt: createdAt,
-                             imageData: jpeg,
+                             imageData: developed.jpeg,
                              rawData: negative,
                              xmp: xmp,
                              origin: origin,
                              profile: profile,
-                             aspect: aspect)
+                             aspect: aspect,
+                             match: developed.match)
     }
 }
 
@@ -2262,12 +2312,13 @@ private final class ReservedPlace {
 extension CameraModel: BufferDeveloper {
 
     /// Through the buffer's own context, at the lower priority.
-    func develop(_ negative: CaptureBuffer.Negative) throws -> Data {
+    func develop(_ negative: CaptureBuffer.Negative) throws -> CaptureBuffer.Developed {
         try renderJPEG(from: negative.data,
                        isRAW: negative.isRAW,
                        metadata: negative.metadata,
                        profile: negative.profile,
                        aspect: negative.aspect,
+                       preview: negative.preview,
                        context: bufferContext)
     }
 
@@ -2277,8 +2328,8 @@ extension CameraModel: BufferDeveloper {
     ///
     /// The camera roll isn't waited for. The next frame can start developing
     /// while Photos takes this one.
-    func finish(_ negative: CaptureBuffer.Negative, jpeg: Data) throws {
-        let shot = try fileShot(jpeg: jpeg,
+    func finish(_ negative: CaptureBuffer.Negative, developed: CaptureBuffer.Developed) throws {
+        let shot = try fileShot(developed,
                                 negative: negative.data,
                                 isRAW: negative.isRAW,
                                 profile: negative.profile,
@@ -2290,7 +2341,7 @@ extension CameraModel: BufferDeveloper {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let identifier = try await self.library.save(jpeg)
+                let identifier = try await self.library.save(developed.jpeg)
                 self.store.setAssetIdentifier(identifier, for: shot)
             } catch {
                 self.reportError(error.localizedDescription)
@@ -2314,7 +2365,10 @@ extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate {
 
         // A negative is on screen being re-filtered; the camera keeps running
         // but its frames aren't what the viewer is showing.
-        if isShowingVersion { return }
+        if isShowingVersion {
+            clearLiveFrame()
+            return
+        }
 
         let frame = CIImage(cvPixelBuffer: pixelBuffer)
         frameLock.lock()
@@ -2330,6 +2384,10 @@ extension CameraModel: AVCaptureVideoDataOutputSampleBufferDelegate {
             let scale = previewEdge / edge
             image = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         }
+
+        frameLock.lock()
+        liveFrame = image
+        frameLock.unlock()
 
         var graded = look.filter.apply(to: image)
 
@@ -2361,6 +2419,10 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
                      error: Error?) {
         let isBuffered = exposureIsBuffered
         let stage = doubleStage
+        // Taken before the shutter is let go, which is when the next press can
+        // put its own frame here.
+        let seen = capturedPreview
+        capturedPreview = nil
 
         if let error {
             dropGhostIfFirst(stage)
@@ -2383,6 +2445,7 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
         let metadata = placed(photo.metadata)
         let isRAW = photo.isRawPhoto
         let wantsTitle = self.wantsTitle
+        let preview = isRAW ? seen.flatMap { RAWDeveloper.levels(of: $0, context: stillContext) } : nil
 
         if isBuffered {
             switch stage {
@@ -2403,7 +2466,8 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
                                  profile: profile,
                                  aspect: aspect,
                                  takenAt: takenAt,
-                                 origin: origin)
+                                 origin: origin,
+                                 preview: preview)
             } catch {
                 reportError(error.localizedDescription)
             }
@@ -2416,20 +2480,21 @@ extension CameraModel: AVCapturePhotoCaptureDelegate {
         Task { [weak self] in
             guard let self else { return }
             do {
-                let jpeg = try self.renderJPEG(from: data,
-                                               isRAW: isRAW,
-                                               metadata: metadata,
-                                               profile: profile,
-                                               aspect: aspect,
-                                               context: self.stillContext)
-                let shot = try self.fileShot(jpeg: jpeg,
+                let developed = try self.renderJPEG(from: data,
+                                                    isRAW: isRAW,
+                                                    metadata: metadata,
+                                                    profile: profile,
+                                                    aspect: aspect,
+                                                    preview: preview,
+                                                    context: self.stillContext)
+                let shot = try self.fileShot(developed,
                                              negative: data,
                                              isRAW: isRAW,
                                              profile: profile,
                                              aspect: aspect,
                                              origin: origin,
                                              createdAt: takenAt)
-                let identifier = try await self.library.save(jpeg)
+                let identifier = try await self.library.save(developed.jpeg)
                 self.store.setAssetIdentifier(identifier, for: shot)
 
                 if wantsTitle {

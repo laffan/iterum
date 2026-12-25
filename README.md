@@ -44,6 +44,7 @@ resolution.
 | `Camera/CIImage+Crop.swift` | The centred crop shared by preview and capture |
 | `Camera/PhotoEncoder.swift` | JPEG encoding, and the settings embedded in EXIF |
 | `Camera/RAWDeveloper.swift` | Demosaics RAW with Apple's processing switched off |
+| `Camera/PreviewMatch.swift` | Develops a negative as bright as the viewfinder showed it |
 | `Camera/CaptureBuffer.swift` | The frames taken faster than they can be developed |
 | `Camera/LongExposure.swift` | A long exposure in as many frames as fit in it, and how they are exposed |
 | `Camera/BayerStack.swift` | Those frames added up, photosite by photosite |
@@ -284,15 +285,69 @@ RAW section of the develop panel says so.
 
 ### The one control that isn't zeroed
 
-**Apple Tone Curve** maps onto `CIRAWFilter.boostAmount`, and it defaults to 0
-— the fullest bypass the API offers, giving a linear response to the scene.
+**Apple Tone Curve** maps onto `CIRAWFilter.boostAmount`. At 0 it is the fullest
+bypass the API offers, giving a linear response to the scene; at 100 it is
+Apple's own rendering. It defaults to 10. Everything else on the list above
+stays off regardless.
 
-That has a visible consequence: the live preview is fed by
-`AVCaptureVideoDataOutput`, which has no RAW equivalent, so the preview always
-shows Apple-processed frames. At a boost of 0 a RAW capture therefore starts
-flatter than what the preview showed. Raising the slider trades bypass for
-agreement with the preview; 100 is Apple's own rendering. Everything else on
-the list above stays off regardless.
+It used to be the only way to bring a RAW capture closer to what the preview
+had shown, which is the next section's job now. What it does today is add
+contrast on top of that, or take a little away.
+
+### As bright as the viewfinder
+
+The live preview is fed by `AVCaptureVideoDataOutput`, which has no RAW
+equivalent, so it always shows Apple-processed frames. A negative developed with
+that processing off starts somewhere else, and in a dim room a long way off:
+measured on real frames, about a stop brighter in the lightest parts and up to
+four in the darkest. Shadows came out grey, and their noise with them.
+
+So each RAW capture is developed to the brightness its viewfinder had.
+`PreviewMatch` holds how:
+
+- **At the press**, the preview frame is kept, before the look, and read down to
+  forty-nine numbers: how bright its darkest fiftieth is, its next, and so on up
+  to its lightest.
+- **When the frame is developed**, the negative is first developed small, with
+  the settings it is about to be developed with, and read the same way. An
+  exposure and an amount of tone curve are found that bring the second list
+  nearest to the first. Then it is done again at that exposure, since what had
+  clipped can be seen by then.
+- **Both are kept with the shot.** Its negative is developed the same way every
+  time after, under the sliders and in the loupe, and a version made from it
+  inherits them.
+
+It is measured rather than set because there is no number to set. Core Image's
+own starting exposure, by Apple's description, ["varies with camera
+settings"](https://developer.apple.com/documentation/coreimage/cirawfilter/baselineexposure).
+The exposure goes to the RAW pipeline rather than onto its result, so highlights
+the brighter start had pushed past white can come back.
+
+**The tone curve is one shape, in some amount**, not a copy of whatever the
+viewfinder did. Its shape comes from Apple's own previews inside older iPhones'
+DNGs, held against the sensor data beside them. Following the preview level by
+level would land closer, and would bend the picture wherever the two frames
+weren't quite of the same thing.
+
+What it doesn't do:
+
+- **It doesn't copy what the viewfinder did to one part of the picture.** With a
+  bright window in a dark room Apple holds the window back by itself. The
+  negative gets one curve for the whole frame, so the window stays lighter than
+  it looked.
+- **It doesn't bring back Apple's noise reduction**, sharpening or any of the
+  rest. The noise that is left is less visible because the shadows are dark
+  again.
+- **Long and double exposures aren't matched.** Neither is ever on screen as a
+  single preview frame, and each has its own arithmetic for how bright it should
+  be.
+- **Frames from before this develop as they always did**, having no viewfinder
+  to be matched to.
+
+Lightroom starts from the sensor's numbers rather than from Core Image's, so the
+settings in the DNG carry an exposure worked out for it separately, added to the
+look's own. It shows up on Lightroom's Exposure slider. The sum is an estimate
+of Camera Raw's default rendering, and can be a fraction of a stop out.
 
 ### The shutter waits for the sensor, not the darkroom
 

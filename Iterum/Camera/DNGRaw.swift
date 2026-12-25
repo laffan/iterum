@@ -323,6 +323,70 @@ struct DNGRaw {
         return neutral
     }
 
+    /// How far the file asks to be brightened, in stops, before anything else is
+    /// done to it. 0 for a file that doesn't say.
+    var baselineExposure: Float {
+        guard let entry = directories.lazy.compactMap({ $0[50730] }).first else { return 0 }
+        let stops = Float(file.number(entry, at: 0))
+        return stops.isFinite ? min(max(stops, -10), 10) : 0
+    }
+
+    /// How much a lens darkens toward its corners, as the gain that undoes it.
+    struct Vignetting {
+        /// Of the square of the distance from the centre, its fourth power, and
+        /// so on up to the tenth.
+        let coefficients: [Double]
+        let centreX: Double
+        let centreY: Double
+        /// From the centre to the corner furthest from it.
+        let reach: Double
+
+        func gain(x: Double, y: Double) -> Float {
+            let dx = (x - centreX) / reach
+            let dy = (y - centreY) / reach
+            let squared = dx * dx + dy * dy
+            // 1 + k0·r² + k1·r⁴ + …, from the inside out.
+            return Float(1 + squared * coefficients.reversed().reduce(0) { $0 * squared + $1 })
+        }
+    }
+
+    /// The correction for the lens's shading that the file asks converters to
+    /// make, which the iPhone writes into its own. Nil when there is none.
+    ///
+    /// It is one of the "opcodes" in OpcodeList3, a list of steps to be run
+    /// after demosaicing, always big-endian: how many there are, then for each
+    /// its number, two words this has no use for, its length, and its data.
+    var vignetting: Vignetting? {
+        guard let entry = image[51022],
+              let list = try? file.bytes(in: entry.valuePosition ..< entry.valuePosition + entry.size, { Array($0) }) else {
+            return nil
+        }
+        func word(_ at: Int) -> Int? {
+            guard at + 4 <= list.count else { return nil }
+            return list[at ..< at + 4].reduce(0) { $0 << 8 | Int($1) }
+        }
+
+        var at = 4
+        for _ in 0..<min(word(0) ?? 0, 64) {
+            guard let opcode = word(at), let size = word(at + 12), at + 16 + size <= list.count else { return nil }
+            at += 16
+            // FixVignetteRadial: five coefficients and the centre, the centre as
+            // fractions of the image.
+            if opcode == 3, size >= 56 {
+                let numbers = (0..<7).map { index in
+                    Double(bitPattern: list[at + index * 8 ..< at + index * 8 + 8].reduce(0) { $0 << 8 | UInt64($1) })
+                }
+                let x = numbers[5] * Double(width)
+                let y = numbers[6] * Double(height)
+                let reach = hypot(max(x, Double(width) - x), max(y, Double(height) - y))
+                guard numbers.allSatisfy(\.isFinite), reach > 0 else { return nil }
+                return Vignetting(coefficients: Array(numbers.prefix(5)), centreX: x, centreY: y, reach: reach)
+            }
+            at += size
+        }
+        return nil
+    }
+
     // MARK: - Replacing
 
     /// The same DNG with `samples` — `width × height` of them, row by row —

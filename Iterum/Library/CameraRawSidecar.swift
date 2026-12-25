@@ -39,7 +39,11 @@ enum CameraRawSidecar {
     /// was built against.
     private static let cameraProfile = "Adobe Standard"
 
-    static func xmp(for baseProfile: PositiveFilmProfile, crop: RAWCropper.CropFractions?) -> String {
+    /// `match` is what the frame was given to look like its viewfinder, and its
+    /// exposure goes on top of the look's own.
+    static func xmp(for baseProfile: PositiveFilmProfile,
+                    match: PreviewMatch?,
+                    crop: RAWCropper.CropFractions?) -> String {
         // The negative should open wearing what the JPEG is wearing, and what
         // the JPEG is wearing is the profile with its sub-profiles laid on.
         let profile = baseProfile.resolved
@@ -54,9 +58,11 @@ enum CameraRawSidecar {
         ]
 
         // Basic panel. Exposure is the one slider Lightroom keeps in stops
-        // rather than in its own −100...100 units.
+        // rather than in its own −100...100 units, and it goes to five either
+        // way.
+        let exposure = min(max(profile.exposure + (match?.cameraRawExposure ?? 0), -5), 5)
         attributes += [
-            "crs:Exposure2012=\"\(String(format: "%+.2f", profile.exposure))\"",
+            "crs:Exposure2012=\"\(String(format: "%+.2f", exposure))\"",
             attribute("Contrast2012", profile.contrast),
             attribute("Highlights2012", profile.highlights),
             attribute("Shadows2012", profile.shadows),

@@ -44,10 +44,10 @@ import ImageIO
 protocol BufferDeveloper: AnyObject {
     /// Develops, crops, grades and encodes the frame. This is the part that
     /// reaches for the GPU, so it is only ever asked for in the foreground.
-    func develop(_ negative: CaptureBuffer.Negative) throws -> Data
+    func develop(_ negative: CaptureBuffer.Negative) throws -> CaptureBuffer.Developed
     /// Crops the negative and files the frame in the roll and the camera
     /// roll. Files only.
-    func finish(_ negative: CaptureBuffer.Negative, jpeg: Data) throws
+    func finish(_ negative: CaptureBuffer.Negative, developed: CaptureBuffer.Developed) throws
     /// A frame that could not be developed and has been given up on.
     func report(_ error: Error)
 }
@@ -87,12 +87,24 @@ final class CaptureBuffer: ObservableObject {
         /// Which button took it: the shutter, or the JPG button beside it.
         /// The roll marks the second.
         var origin: Shot.Origin = .camera
+        /// How bright the viewfinder was at the press, for the negative to be
+        /// developed to. Nil for a frame that isn't matched to it.
+        var preview: ToneLevels?
 
         /// The same frame with one negative in place of whatever it had.
         func replacingData(_ data: Data) -> Negative {
             Negative(id: id, takenAt: takenAt, data: data, second: nil, isRAW: isRAW,
-                     metadata: metadata, profile: profile, aspect: aspect, origin: origin)
+                     metadata: metadata, profile: profile, aspect: aspect, origin: origin,
+                     preview: preview)
         }
+    }
+
+    /// What a development hands on to be filed.
+    struct Developed {
+        let jpeg: Data
+        /// What the negative was given to look like the viewfinder, which goes
+        /// with the shot so that it is developed the same way again.
+        let match: PreviewMatch?
     }
 
     /// Newest first, the way the roll runs. Main thread only.
@@ -154,10 +166,12 @@ final class CaptureBuffer: ObservableObject {
                aspect: FrameAspect,
                takenAt: Date,
                second: Data? = nil,
-               origin: Shot.Origin = .camera) throws {
+               origin: Shot.Origin = .camera,
+               preview: ToneLevels? = nil) throws {
         let id = UUID()
         try write(id, data: data, second: second, isRAW: isRAW, metadata: metadata,
-                  profile: profile, aspect: aspect, takenAt: takenAt, origin: origin)
+                  profile: profile, aspect: aspect, takenAt: takenAt, origin: origin,
+                  preview: preview)
 
         let expected = locked { expectedDuration }
         DispatchQueue.main.async { [weak self] in
@@ -220,13 +234,15 @@ final class CaptureBuffer: ObservableObject {
                        profile: PositiveFilmProfile,
                        aspect: FrameAspect,
                        takenAt: Date,
-                       origin: Shot.Origin = .camera) throws {
+                       origin: Shot.Origin = .camera,
+                       preview: ToneLevels? = nil) throws {
         let fileManager = FileManager.default
         do {
             try data.write(to: dataURL(id, isRAW: isRAW))
             if let second { try second.write(to: secondURL(id)) }
             try writeRecord(id: id, takenAt: takenAt, isRAW: isRAW, profile: profile,
-                            aspect: aspect, metadata: metadata, origin: origin)
+                            aspect: aspect, metadata: metadata, origin: origin,
+                            preview: preview)
         } catch {
             try? fileManager.removeItem(at: dataURL(id, isRAW: isRAW))
             try? fileManager.removeItem(at: secondURL(id))
@@ -304,9 +320,9 @@ final class CaptureBuffer: ObservableObject {
         }
 
         do {
-            let jpeg = try developer.develop(negative)
+            let developed = try developer.develop(negative)
             guard isCurrent(generation) else { return interrupted(id) }
-            try developer.finish(negative, jpeg: jpeg)
+            try developer.finish(negative, developed: developed)
         } catch {
             guard isCurrent(generation) else { return interrupted(id) }
             discard(id)
@@ -377,7 +393,8 @@ final class CaptureBuffer: ObservableObject {
                              profile: PositiveFilmProfile,
                              aspect: FrameAspect,
                              metadata: [String: Any],
-                             origin: Shot.Origin) throws {
+                             origin: Shot.Origin,
+                             preview: ToneLevels?) throws {
         let profileData = try JSONEncoder().encode(profile)
         var record: [String: Any] = [
             "takenAt": takenAt,
@@ -386,6 +403,9 @@ final class CaptureBuffer: ObservableObject {
             "aspect": aspect.rawValue,
             "origin": origin.rawValue,
         ]
+        if let preview {
+            record["preview"] = preview.values.map(Double.init)
+        }
 
         var plist: Data
         do {
@@ -410,6 +430,7 @@ final class CaptureBuffer: ObservableObject {
         var gps: [String: Any]?
         var aspect: FrameAspect
         var origin: Shot.Origin
+        var preview: ToneLevels?
     }
 
     private func record(_ id: UUID) -> Record? {
@@ -431,7 +452,8 @@ final class CaptureBuffer: ObservableObject {
                       aspect: (plist["aspect"] as? String).flatMap(FrameAspect.init(rawValue:)) ?? .square,
                       // Nor one of these before the JPG button, when they were
                       // all the shutter's.
-                      origin: (plist["origin"] as? String).flatMap(Shot.Origin.init(rawValue:)) ?? .camera)
+                      origin: (plist["origin"] as? String).flatMap(Shot.Origin.init(rawValue:)) ?? .camera,
+                      preview: (plist["preview"] as? [Double]).flatMap { ToneLevels(values: $0.map(Float.init)) })
     }
 
     private func negative(_ id: UUID) -> Negative? {
@@ -453,7 +475,8 @@ final class CaptureBuffer: ObservableObject {
                         metadata: metadata,
                         profile: record.profile,
                         aspect: record.aspect,
-                        origin: record.origin)
+                        origin: record.origin,
+                        preview: record.preview)
     }
 
     /// What a run that was ended left in the folder, oldest first. A record

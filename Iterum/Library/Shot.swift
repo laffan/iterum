@@ -55,6 +55,11 @@ struct Shot: Codable, Identifiable, Equatable {
     /// The shape it was framed in, which its negative is cropped to whenever it
     /// is developed again. A version keeps the shape of the frame it came from.
     var aspect: FrameAspect
+    /// What its negative is given to come out as bright as the viewfinder was.
+    /// Nil for a frame without one: no negative, a long or a double exposure,
+    /// or anything taken before frames were matched. Those develop as they
+    /// always have.
+    var match: PreviewMatch?
 
     init(id: UUID = UUID(),
          title: String = "",
@@ -67,7 +72,8 @@ struct Shot: Codable, Identifiable, Equatable {
          isFavorite: Bool = false,
          assetIdentifier: String? = nil,
          profile: PositiveFilmProfile,
-         aspect: FrameAspect = .square) {
+         aspect: FrameAspect = .square,
+         match: PreviewMatch? = nil) {
         self.id = id
         self.title = title
         self.caption = caption
@@ -80,6 +86,7 @@ struct Shot: Codable, Identifiable, Equatable {
         self.assetIdentifier = assetIdentifier
         self.profile = profile
         self.aspect = aspect
+        self.match = match
     }
 
     /// What to show when the shot hasn't been given a name.
@@ -110,7 +117,7 @@ extension Shot {
         // became the caption. The sidecars already on disk still have to load.
         case caption = "notes"
         case imageFileName, rawFileName, xmpFileName
-        case origin, isFavorite, assetIdentifier, profile, aspect
+        case origin, isFavorite, assetIdentifier, profile, aspect, match
     }
 
     init(from decoder: Decoder) throws {
@@ -126,6 +133,7 @@ extension Shot {
                   isFavorite: ((try? container.decodeIfPresent(Bool.self, forKey: .isFavorite)) ?? nil) ?? false,
                   assetIdentifier: try container.decodeIfPresent(String.self, forKey: .assetIdentifier),
                   profile: try container.decode(PositiveFilmProfile.self, forKey: .profile),
-                  aspect: ((try? container.decodeIfPresent(FrameAspect.self, forKey: .aspect)) ?? nil) ?? .square)
+                  aspect: ((try? container.decodeIfPresent(FrameAspect.self, forKey: .aspect)) ?? nil) ?? .square,
+                  match: (try? container.decodeIfPresent(PreviewMatch.self, forKey: .match)) ?? nil)
     }
 }
